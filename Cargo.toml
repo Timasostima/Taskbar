@@ -58,6 +58,10 @@ opt-level = "s"
 panic = "unwind"
 strip = true
 
+# The tests there count through whole centuries and thousands of damaged files. All checks of a debug build stay on.
+[profile.dev.package.smooth-core]
+opt-level = 1
+
 # Same speed class as release but builds in seconds; used for day-to-day work.
 [profile.fast]
 inherits = "release"
