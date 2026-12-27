@@ -397,6 +397,7 @@ Recent = 最近
 All apps = すべてのアプリ
 System apps = システム
 Drivers & tools = ドライバーとツール
+Coding = 開発
 As administrator = 管理者として実行
 Nothing found = 見つかりませんでした
 No windows = ウィンドウはありません

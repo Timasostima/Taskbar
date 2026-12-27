@@ -397,6 +397,7 @@ Recent = Son kullanılanlar
 All apps = Tüm uygulamalar
 System apps = Sistem
 Drivers & tools = Sürücüler
+Coding = Kodlama
 As administrator = Yönetici olarak
 Nothing found = Sonuç bulunamadı
 No windows = Açık pencere yok

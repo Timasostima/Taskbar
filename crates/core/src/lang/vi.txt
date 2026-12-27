@@ -398,6 +398,7 @@ Recent = Gần đây
 All apps = Tất cả ứng dụng
 System apps = Hệ thống
 Drivers & tools = Trình điều khiển
+Coding = Lập trình
 As administrator = Quyền quản trị viên
 Nothing found = Không tìm thấy gì
 No windows = Không có cửa sổ

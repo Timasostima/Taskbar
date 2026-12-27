@@ -395,6 +395,7 @@ Recent = Zuletzt verwendet
 All apps = Alle Apps
 System apps = System-Apps
 Drivers & tools = Treiber & Tools
+Coding = Entwicklung
 As administrator = Als Administrator
 Nothing found = Nichts gefunden
 No windows = Keine Fenster

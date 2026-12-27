@@ -538,6 +538,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         st.apps[i].folder = Some(Folder::System);
     }
     st.apps.push(os::apps::App { folder: Some(Folder::Drivers), ..app("Tablet", "Tablet", "") });
+    st.apps.push(os::apps::App { folder: Some(Folder::Coding), ..app("Editor", "Editor", "") });
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps[..8].iter().map(|a| a.id.clone()).collect();

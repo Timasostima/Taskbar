@@ -397,6 +397,7 @@ Recent = 最近使用
 All apps = 所有应用
 System apps = 系统应用
 Drivers & tools = 驱动与工具
+Coding = 编程
 As administrator = 以管理员身份运行
 Nothing found = 未找到结果
 No windows = 暂无窗口

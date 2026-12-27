@@ -396,6 +396,7 @@ Recent = 최근 항목
 All apps = 모든 앱
 System apps = 시스템 앱
 Drivers & tools = 드라이버 및 도구
+Coding = 코딩
 As administrator = 관리자 권한으로 실행
 Nothing found = 검색 결과 없음
 No windows = 열린 창 없음

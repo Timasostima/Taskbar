@@ -398,6 +398,7 @@ Recent = Recentes
 All apps = Todos os aplicativos
 System apps = Do sistema
 Drivers & tools = Drivers
+Coding = Programação
 As administrator = Como administrador
 Nothing found = Nada encontrado
 No windows = Nenhuma janela

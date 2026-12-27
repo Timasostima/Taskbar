@@ -397,6 +397,7 @@ Recent = 最近
 All apps = 所有應用程式
 System apps = 系統應用程式
 Drivers & tools = 驅動程式與工具
+Coding = 程式設計
 As administrator = 以系統管理員身分
 Nothing found = 找不到結果
 No windows = 沒有視窗

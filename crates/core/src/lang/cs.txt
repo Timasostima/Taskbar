@@ -395,6 +395,7 @@ Recent = Nedávné
 All apps = Všechny aplikace
 System apps = Systémové
 Drivers & tools = Ovladače
+Coding = Programování
 As administrator = Jako správce
 Nothing found = Nic nenalezeno
 No windows = Žádná okna

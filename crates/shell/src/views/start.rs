@@ -34,6 +34,7 @@ fn folder_name(f: Folder) -> &'static str {
     match f {
         Folder::System => tr("System apps"),
         Folder::Drivers => tr("Drivers & tools"),
+        Folder::Coding => tr("Coding"),
     }
 }
 /// One place in the list of all apps.
