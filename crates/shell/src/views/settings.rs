@@ -235,6 +235,12 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section(tr("Backup"));
+            l.button(tr("Save the settings to a file"), tr("Calendar addresses are in it too, so keep it to yourself"), tr("Export"), Act::Export);
+            l.button(tr("Load settings from a file"), tr("They replace the ones you have now"), tr("Import"), Act::Import);
+            if st.replaced.is_some() {
+                l.button(tr("Settings from before"), "", tr("Undo"), Act::UndoImport);
+            }
         }
         Page::Look => {
             l.section(tr("Glass"));

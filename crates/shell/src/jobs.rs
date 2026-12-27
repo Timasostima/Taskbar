@@ -67,6 +67,10 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// The settings were written to a file with that name, or could not be.
+    Exported(Option<String>),
+    /// The settings from a file, if that is what was in it.
+    Imported(Option<Box<smooth_core::config::Config>>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }

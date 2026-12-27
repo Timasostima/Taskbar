@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Config;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -417,6 +418,19 @@ impl App {
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
             Act::LookForUpdate => self.look_for_update(),
+            Act::Export => {
+                // What is being typed belongs to it.
+                self.set_field(None);
+                if let Some(text) = self.st.cfg.export() {
+                    crate::pick::export(&self.link, text);
+                }
+            }
+            Act::Import => crate::pick::import(&self.link),
+            Act::UndoImport => {
+                if let Some(c) = self.st.replaced.take() {
+                    self.replace(*c);
+                }
+            }
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
@@ -642,6 +656,16 @@ impl App {
             Some(now) if !self.st.cfg.folders.has(&key) => now.clone(),
             _ => key,
         }
+    }
+    /// All settings at once.
+    pub fn replace(&mut self, new: Config) {
+        self.set_field(None);
+        self.st.folder = None;
+        for (f, t) in [(Field::Name, &new.general.name), (Field::Github, &new.feeds.github)] {
+            self.st.drafts.insert(f, TextBox::new(t));
+        }
+        self.set(|c| *c = new);
+        self.dirty = topic::ALL;
     }
     /// Make a folder of these apps and ask for its name.
     pub fn new_folder(&mut self, apps: &[String]) {

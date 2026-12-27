@@ -248,6 +248,10 @@ pub enum Act {
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
+    /// The settings to a file, from a file, and back to those before.
+    Export,
+    Import,
+    UndoImport,
     Update,
     ColorPicker,
     Quit,
@@ -443,6 +447,8 @@ pub struct State {
     pub month: bool,
     /// The open one in the list of all apps.
     pub folder: Option<String>,
+    /// The settings as they were before others were loaded from a file.
+    pub replaced: Option<Box<Config>>,
     /// What hangs on the pointer there, and where it would go now.
     pub moving: Option<(Tile, Option<Goal>)>,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -531,6 +537,7 @@ impl State {
             day: Date::of(now),
             month: false,
             folder: None,
+            replaced: None,
             moving: None,
             drafts: Default::default(),
             field: None,

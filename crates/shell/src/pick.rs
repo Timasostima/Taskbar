@@ -1,8 +1,9 @@
-//! Picking a file, and picking a colour from the screen.
+//! Picking a file, the settings going to one and back, and picking a colour from the screen.
 use crate::jobs::{Link, Msg};
 use smooth_core::color::Color;
+use smooth_core::config::Config;
 use smooth_core::i18n::tr;
-use std::sync::atomic::{AtomicI64, AtomicU8, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering::SeqCst};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -23,6 +24,63 @@ pub fn file() -> Option<String> {
         d.Show(None).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
+}
+
+/// Whether one of the two windows for the settings is open. One is enough.
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+fn kind<T>(f: impl FnOnce(&[COMDLG_FILTERSPEC]) -> T) -> T {
+    let name = HSTRING::from(tr("Settings of Smooth"));
+    f(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.toml") }])
+}
+fn chosen(d: &IFileDialog) -> Option<std::path::PathBuf> {
+    unsafe {
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(|p| smooth_platform::util::take(p).into())
+    }
+}
+fn ask(link: &Link, name: &str, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
+    if ASKING.swap(true, SeqCst) {
+        return;
+    }
+    let link = link.clone();
+    smooth_platform::util::thread(name, move || {
+        unsafe {
+            CoUninitialize();
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let m = f();
+        ASKING.store(false, SeqCst);
+        if let Some(m) = m {
+            link.send(m);
+        }
+    });
+}
+/// Write the settings to a file the user chooses.
+pub fn export(link: &Link, text: String) {
+    ask(link, "export", move || {
+        let d: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL).ok()? };
+        unsafe {
+            kind(|k| d.SetFileTypes(k)).ok()?;
+            d.SetDefaultExtension(w!("toml")).ok()?;
+            d.SetFileName(w!("Smooth.toml")).ok()?;
+        }
+        let path = chosen(&d.cast().ok()?)?;
+        let ok = std::fs::write(&path, text).is_ok();
+        Some(Msg::Exported(ok.then(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned())))
+    });
+}
+/// Read the settings from a file the user chooses.
+pub fn import(link: &Link) {
+    ask(link, "import", || {
+        let d: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()? };
+        kind(|k| unsafe { d.SetFileTypes(k) }).ok()?;
+        let path = chosen(&d.cast().ok()?)?;
+        // Settings are a few kilobytes; what is much larger is something else.
+        let small = std::fs::metadata(&path).is_ok_and(|m| m.len() < 4 << 20);
+        let text = if small { std::fs::read_to_string(&path).ok() } else { None };
+        Some(Msg::Imported(text.and_then(|t| Config::import(&t)).map(Box::new)))
+    });
 }
 
 /// Where the pointer is while a colour is being picked: x above, y below.

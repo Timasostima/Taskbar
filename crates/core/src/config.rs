@@ -448,6 +448,15 @@ impl Config {
         c.repair();
         c
     }
+    /// The settings from a file that was exported before. None if it is something else, which would only put everything back to the defaults.
+    pub fn import(text: &str) -> Option<Config> {
+        let t = text.trim_start_matches('\u{feff}');
+        let all: toml::Table = t.parse().ok()?;
+        ["general", "look", "bar"].iter().all(|k| all.get(*k).is_some_and(|v| v.is_table())).then(|| Config::parse(t))
+    }
+    pub fn export(&self) -> Option<String> {
+        toml::to_string_pretty(self).ok()
+    }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
@@ -553,6 +562,20 @@ mod tests {
     fn limits_count_down_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+    }
+    #[test]
+    fn settings_go_out_and_come_back() {
+        let mut c = Config::default();
+        (c.look.tint, c.look.accent, c.bar.start_pins) = (0.5, "windows".into(), Some(vec!["a".into(), "ż\"b".into()]));
+        let games = c.folders.add("Games");
+        c.folders.put("x", None, Some(&games));
+        c.feeds.calendars = vec!["https://example.com/a.ics".into()];
+        let text = c.export().unwrap();
+        assert_eq!(Config::import(&text), Some(c.clone()));
+        assert_eq!(Config::import(&format!("\u{feff}{}", text.replace('\n', "\r\n"))), Some(c));
+        for other in ["", "hello", "{\"general\": {}}", "[package]\nname = \"x\"", "general = 1\nlook = 2\nbar = 3", "[look]\ntint = 0.5"] {
+            assert_eq!(Config::import(other), None, "{other}");
+        }
     }
     #[test]
     fn a_broken_file_is_kept() {

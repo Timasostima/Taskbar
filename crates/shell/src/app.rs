@@ -1199,6 +1199,14 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::Exported(Some(name)) => self.say(tr("Settings saved"), &name),
+            Msg::Exported(None) => self.say(tr("The settings could not be saved"), ""),
+            Msg::Imported(None) => self.say(tr("This is not a settings file of Smooth"), ""),
+            Msg::Imported(Some(c)) => {
+                self.st.replaced = Some(Box::new(self.st.cfg.clone()));
+                self.replace(*c);
+                self.say(tr("Settings loaded"), "");
+            }
         }
     }
 

@@ -297,6 +297,8 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `claude.json` | the last plan limits Claude Code reported |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
+Under Settings, General, `config.toml` can be written to any other file and read back (`Config::export`, `import`). A file that is not one of ours changes nothing.
+
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
 
 ## Trying things
