@@ -71,6 +71,8 @@ struct Body {
     /// Where the scroller is on screen, in pixels: what the compositor runs, mirrored, so that each new step of the
     /// wheel or the touchpad goes on at the speed the list already has instead of starting from rest.
     offset: Animated,
+    /// The same for the mark on the right edge.
+    marked: Animated,
     out: Out,
 }
 
@@ -92,7 +94,22 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, offset: Animated::new(0.0), out: Out::default() })
+        Ok(Body {
+            clip,
+            scroller,
+            strips: BTreeMap::new(),
+            hover,
+            ring: None,
+            focus: None,
+            caret: None,
+            thumb,
+            area,
+            total,
+            scroll: 0.0,
+            offset: Animated::new(0.0),
+            marked: Animated::new(0.0),
+            out: Out::default(),
+        })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -188,11 +205,11 @@ impl Body {
         (self.total - self.area.h).max(0.0)
     }
     /// Put the mark on the right edge where the scrolling has got to.
-    fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
+    fn mark(&mut self, k: f32, spring: Option<Spring>) -> Result<()> {
         let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
         let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
         self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
-        glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
+        run(&self.thumb, &mut self.marked, ((self.area.w - 4.0) * k).round(), y * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -218,23 +235,28 @@ impl Body {
         self.slide(-(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
     }
-    /// Move the scroller to `y` pixels, on a spring that starts where it is and as fast as it moves.
     fn slide(&mut self, y: f32, spring: Option<Spring>) -> Result<()> {
-        let now = Instant::now();
-        let from = self.offset.value(now);
-        let v = self.offset.go(now, y, spring);
-        match spring {
-            Some(s) if !self.offset.settled(now) => {
-                let a = self.scroller.Compositor()?.CreateSpringScalarAnimation()?;
-                a.SetDampingRatio(s.zeta)?;
-                a.SetPeriod(span(s.period()))?;
-                a.SetInitialValue(&single(from)?)?;
-                a.SetInitialVelocity(v)?;
-                a.SetFinalValue(&single(y)?)?;
-                self.scroller.StartAnimation(h!("Offset.Y"), &a)
-            }
-            _ => glide(&self.scroller, 0.0, y, None),
+        run(&self.scroller, &mut self.offset, 0.0, y, spring)
+    }
+}
+
+/// Move what scrolls to `y` pixels, on a spring that starts where it is and as fast as it moves. `x` never changes.
+fn run(v: &impl Interface, at: &mut Animated, x: f32, y: f32, spring: Option<Spring>) -> Result<()> {
+    let now = Instant::now();
+    let from = at.value(now);
+    let speed = at.go(now, y, spring);
+    match spring {
+        Some(s) if !at.settled(now) => {
+            let v: Visual = v.cast()?;
+            let a = v.Compositor()?.CreateSpringScalarAnimation()?;
+            a.SetDampingRatio(s.zeta)?;
+            a.SetPeriod(span(s.period()))?;
+            a.SetInitialValue(&single(from)?)?;
+            a.SetInitialVelocity(speed)?;
+            a.SetFinalValue(&single(y)?)?;
+            v.StartAnimation(h!("Offset.Y"), &a)
         }
+        _ => glide(v, x, y, None),
     }
 }
 
