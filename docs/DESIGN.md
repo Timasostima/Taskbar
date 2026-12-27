@@ -45,7 +45,8 @@ set**: x, y, width, height, corner radius. The springs run on those numbers. The
 changes, because none of them has a size of its own.
 
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
-cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
+cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency, and in a
+lighter tint instead of *live* while the battery saver is on, when the host backdrop is only black).
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).

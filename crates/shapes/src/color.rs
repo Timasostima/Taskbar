@@ -203,6 +203,13 @@ impl Palette {
             }
         }
     }
+    /// For the time Windows saves the battery and blurs nothing: a tint that can be told from black.
+    pub fn saving(mut self) -> Self {
+        if self.dark {
+            self.solid = Color::from_hsl(self.accent.hsl().0, 0.16, 0.19);
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -239,6 +246,7 @@ mod tests {
             for dark in [true, false] {
                 let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
                 assert!(p.text.contrast(p.solid) > 7.0);
+                assert!(p.text.contrast(p.saving().solid) > 7.0);
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
         }

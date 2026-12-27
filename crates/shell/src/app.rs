@@ -244,6 +244,11 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
 
+/// Whether live glass has to do without its blur: Windows turns that off while it saves the battery, and leaves black.
+fn blur_is_off(glass: Glass, battery: Option<power::Battery>) -> bool {
+    glass == Glass::Live && battery.is_some_and(|b| b.saver)
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -1197,11 +1202,16 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        let pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = if self.saving() { pal.saving() } else { pal };
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
-        !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
+        !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid || self.saving()
+    }
+    /// Without live blur there is a picture of the wallpaper on Windows 10, which needs none.
+    fn saving(&self) -> bool {
+        !self.wallpaper_glass() && blur_is_off(self.st.cfg.look.glass, self.st.battery)
     }
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
@@ -1571,11 +1581,15 @@ impl App {
     }
 
     fn power(&mut self) -> bool {
-        let before = self.st.battery;
+        let (before, saving) = (self.st.battery, self.saving());
         let b = power::battery();
         if b != before {
             self.st.battery = b;
             self.dirty |= topic::POWER;
+        }
+        if self.saving() != saving {
+            self.look();
+            self.restyle();
         }
         power_source_changed(before, b)
     }
@@ -2309,6 +2323,16 @@ mod tests {
 
         assert!(power_source_changed(None, dc));
         assert!(power_source_changed(dc, None));
+    }
+
+    #[test]
+    fn only_live_glass_minds_the_battery_saver() {
+        let (saver, normal) = (Some(bat(20, false, false, true, None)), Some(bat(20, false, false, false, None)));
+        assert!(blur_is_off(Glass::Live, saver));
+        assert!(!blur_is_off(Glass::Live, normal));
+        assert!(!blur_is_off(Glass::Live, None));
+        assert!(!blur_is_off(Glass::Wallpaper, saver));
+        assert!(!blur_is_off(Glass::Solid, saver));
     }
 
     #[test]
