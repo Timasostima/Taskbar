@@ -68,18 +68,16 @@ fn searching(st: &State) -> bool {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    if searching(st) {
-        let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
-        // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
-    }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    let rest = PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD;
+    // Typing leaves the panel as it is, however much is found. Only one with next to nothing in it grows, once.
+    let found = PAD + 48.0 + 12.0 + (ROWS as f32 * ROW).max(CARD + 6.0 * LINE) + 12.0 + 20.0 + PAD;
+    let h = if searching(st) { rest.max(found) } else { rest };
+    (640.0, h.min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -276,5 +274,29 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn typing_does_not_change_the_shape() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        st.cfg.bar.start_pins = Some((0..12).map(|i| i.to_string()).collect());
+        st.apps = (0..40).map(|i| App { id: i.to_string(), name: format!("Note {i}"), ..Default::default() }).collect();
+        let rest = size(&st, ctx);
+        for q in ["n", "note", "note 7", "nothing like it"] {
+            st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(q));
+            st.results = crate::search::results(&st, q);
+            assert_eq!(size(&st, ctx), rest, "{q}");
+        }
+        // Without the list of all apps there is less room, but it is still the same for every search.
+        st.cfg.search.all_apps = false;
+        let some = size(&st, ctx);
+        st.results.clear();
+        assert_eq!(size(&st, ctx), some);
     }
 }
