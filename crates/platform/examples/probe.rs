@@ -22,6 +22,12 @@ fn main() {
                 }
                 println!("local-utc {} idle {} name set: {}", util::local_now() - util::now(), util::idle_seconds(), !util::user_name().is_empty());
             }
+            // For ten seconds, and then those of Windows again.
+            "cursor" => {
+                println!("{} sets, {} cursors", cursor::schemes().len(), cursor::set("", Some(smooth_core::color::rgb(0xa770dd))));
+                wait(10_000);
+                cursor::restore();
+            }
             "wins" => {
                 let l = wins::Lister::default();
                 for w in l.list() {

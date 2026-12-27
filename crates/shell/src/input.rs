@@ -758,7 +758,7 @@ impl App {
             return;
         }
         if self.shown.menu.is_some() {
-            return;
+            return self.jump(c);
         }
         if self.st.field.is_none() {
             self.set_field(self.home_field());
@@ -768,6 +768,26 @@ impl App {
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
         self.dirty |= topic::EDIT;
         self.edited(f);
+    }
+    /// In a menu, letters lead to the line that begins with them.
+    fn jump(&mut self, c: char) {
+        if !self.jumping() {
+            self.letters.0.clear();
+        }
+        self.letters.0.push(c);
+        self.letters.1 = Some(Instant::now());
+        let Some((n, slot)) = self.front() else { return };
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let all = s.page.order();
+        let names: Vec<&str> = all.iter().map(|p| s.page.spot(*p).map_or("", |s| s.label.as_str())).collect();
+        let now = self.focus.filter(|f| f.1 == slot).and_then(|f| all.iter().position(|p| *p == f.2));
+        if let Some(i) = smooth_core::jump::to(&names, now, &self.letters.0) {
+            self.focus_on(n, slot, all[i]);
+        }
+    }
+    /// Whether another letter belongs to those typed before it.
+    fn jumping(&self) -> bool {
+        self.shown.menu.is_some() && !self.letters.0.is_empty() && self.letters.1.is_some_and(|t| t.elapsed() < Duration::from_millis(1000))
     }
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
@@ -807,6 +827,11 @@ impl App {
                         self.dirty |= topic::EDIT;
                         self.edited(f);
                     }
+                    Some(Field::Folder) => {
+                        // It keeps the name it had.
+                        self.st.drafts.insert(Field::Folder, TextBox::default());
+                        self.leave_folder();
+                    }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();
@@ -842,6 +867,8 @@ impl App {
                 }
                 return;
             }
+            // Part of a name with more than one word.
+            VK_SPACE if self.jumping() => return,
             VK_RETURN | VK_SPACE if self.focus.is_some() => {
                 self.key_used = true;
                 return self.press_focus(false);

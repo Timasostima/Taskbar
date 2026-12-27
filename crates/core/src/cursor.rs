@@ -81,6 +81,49 @@ pub fn picture(b: &[u8], size: u32) -> Option<Vec<u8>> {
     Some([&spot[..], &b[*at..at + len]].concat())
 }
 
+/// The two cursors Windows only has as an inverted drawing, which has no colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lines {
+    Text,
+    Cross,
+}
+/// Such a cursor in a colour, with a dark edge so that it shows on anything. In the same form as `picture`.
+pub fn lines(what: Lines, size: u32, c: Color) -> Vec<u8> {
+    let size = size.clamp(16, 256) as i32;
+    // The width of the edge; lines are twice as wide.
+    let u = (size as f32 / 32.0).round().max(1.0) as i32;
+    let m = size / 2;
+    // Left, top, right, bottom, from the middle.
+    let parts: &[[i32; 4]] = match what {
+        Lines::Text => &[[-1, -8, 1, 8], [-4, -9, -1, -7], [1, -9, 4, -7], [-4, 7, -1, 9], [1, 7, 4, 9]],
+        Lines::Cross => &[[-1, -11, 1, 11], [-11, -1, 11, 1]],
+    };
+    let within = |x: i32, y: i32, edge: i32| parts.iter().any(|p| x >= (p[0] - edge) * u && y >= (p[1] - edge) * u && x < (p[2] + edge) * u && y < (p[3] + edge) * u);
+    let mut out = vec![];
+    for v in [m as u16, m as u16] {
+        out.extend(v.to_le_bytes());
+    }
+    for v in [40, size, size * 2] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend([1, 0, 32, 0]);
+    out.extend([0; 24]);
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    // From the bottom up.
+    for y in (0..size).rev() {
+        for x in 0..size {
+            out.extend(match (within(x - m, y - m, 0), within(x - m, y - m, 1)) {
+                (true, _) => [byte(c.b), byte(c.g), byte(c.r), 255],
+                (_, true) => [0, 0, 0, 190],
+                _ => [0; 4],
+            });
+        }
+    }
+    // The mask, one bit for each point, is not needed next to transparency.
+    out.resize(out.len() + ((size + 31) / 32 * 4 * size) as usize, 0);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +177,21 @@ mod tests {
         let p = picture(&still(48, 32), 32).unwrap();
         assert_eq!((p.len(), &p[..5]), (60, &[3, 0, 4, 0, 40][..]));
         assert!(picture(&still(48, 32), 64).is_some());
+    }
+    #[test]
+    fn lines_have_the_colour_and_a_dark_edge() {
+        for size in [32, 48, 64] {
+            for what in [Lines::Text, Lines::Cross] {
+                let v = lines(what, size, rgb(0x9659d5));
+                let n = size as usize;
+                assert_eq!(v.len(), 44 + n * n * 4 + n.div_ceil(32) * 4 * n);
+                let at = |x: usize, y: usize| &v[44 + ((n - 1 - y) * n + x) * 4..][..4];
+                let (m, u) = (n / 2, (n as f32 / 32.0).round() as usize);
+                assert_eq!(at(m, m), [0xd5, 0x59, 0x96, 255]);
+                assert_eq!(at(m + u, m + 3 * u), [0, 0, 0, 190]);
+                assert_eq!(at(0, 0), [0; 4]);
+            }
+        }
     }
     #[test]
     fn broken_files_do_no_harm() {

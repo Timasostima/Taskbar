@@ -179,7 +179,8 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 
 *Settings → Appearance → Cursor* changes the cursors of the running session only (`platform/cursor.rs`). What was chosen in Windows stays in the
 registry, so putting it back means having Windows read it again. `cursor.txt` says that this is due, and the same three look at it: the way out,
-the guard, the next start. The accent colour goes into the white set that comes with Windows, in memory; no file is written.
+the guard, the next start. The accent colour goes into the white set that comes with Windows, in memory; no file is written. The text
+cursor and the crosshair only invert what is below them, so with the accent colour they are drawn anew, with a dark edge.
 
 ## Hiding
 
@@ -299,6 +300,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
+  With it, `SMOOTH_SAVER=1` shows what the battery saver looks like. Windows 11 has two levels of it, and only at the stronger one, with a battery
+  that is nearly empty, does it stop blurring and say so in `GetSystemPowerStatus`.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
 
 ## Left out on purpose

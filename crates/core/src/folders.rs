@@ -1,4 +1,7 @@
 //! The folders in the list of all apps: what comes with Windows, what belongs to the hardware, and what programs are written with.
+//! And those the user makes.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Folder {
@@ -8,6 +11,96 @@ pub enum Folder {
 }
 impl Folder {
     pub const ALL: [Folder; 3] = [Folder::System, Folder::Drivers, Folder::Coding];
+    fn key(self) -> &'static str {
+        match self {
+            Folder::System => "#system",
+            Folder::Drivers => "#drivers",
+            Folder::Coding => "#coding",
+        }
+    }
+}
+
+/// Where an app can be in the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Built(Folder),
+    /// One the user made, by its name.
+    Own(String),
+}
+
+/// In no folder, although there is one it would belong in.
+const NOWHERE: &str = "#none";
+/// How long the name of a folder can be.
+const LONGEST: usize = 40;
+
+/// What the user changed about the folders.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folders {
+    /// The folders the user made. No name begins with `#`.
+    pub own: Vec<String>,
+    /// The apps that were moved: the name of a folder, or `#system`, `#drivers`, `#coding`, `#none`.
+    pub apps: BTreeMap<String, String>,
+}
+fn clean(name: &str) -> String {
+    name.trim().trim_start_matches('#').trim_start().chars().take(LONGEST).collect::<String>().trim_end().to_string()
+}
+impl Folders {
+    /// Where an app is. `usual` is where it belongs as long as nobody has moved it.
+    pub fn of(&self, id: &str, usual: Option<Folder>) -> Option<Place> {
+        let usual = usual.map(Place::Built);
+        match self.apps.get(id).map(String::as_str) {
+            None => usual,
+            Some(NOWHERE) => None,
+            Some(k) => Folder::ALL.into_iter().find(|f| f.key() == k).map(Place::Built).or_else(|| self.own.iter().find(|o| *o == k).cloned().map(Place::Own)).or(usual),
+        }
+    }
+    pub fn put(&mut self, id: &str, usual: Option<Folder>, to: Option<&Place>) {
+        self.apps.remove(id);
+        if to != usual.map(Place::Built).as_ref() {
+            let key = match to {
+                None => NOWHERE,
+                Some(Place::Built(f)) => f.key(),
+                Some(Place::Own(name)) => name,
+            };
+            self.apps.insert(id.into(), key.into());
+        }
+    }
+    /// Make a folder. Returns its name, which has a number when there already is one like it.
+    pub fn add(&mut self, name: &str) -> String {
+        let name = clean(name);
+        let mut free = name.clone();
+        for n in 2.. {
+            if !free.is_empty() && !self.own.contains(&free) {
+                break;
+            }
+            free = format!("{name} {n}").trim_start().to_string();
+        }
+        self.own.push(free.clone());
+        free
+    }
+    /// Returns the name it has now, or nothing if it keeps the old one.
+    pub fn rename(&mut self, old: &str, new: &str) -> Option<String> {
+        let new = clean(new);
+        if new.is_empty() || self.own.contains(&new) {
+            return None;
+        }
+        *self.own.iter_mut().find(|o| *o == old)? = new.clone();
+        for v in self.apps.values_mut().filter(|v| *v == old) {
+            v.clone_from(&new);
+        }
+        Some(new)
+    }
+    /// The apps in it go back to where they belong.
+    pub fn remove(&mut self, name: &str) {
+        self.own.retain(|o| o != name);
+        self.apps.retain(|_, v| v != name);
+    }
+    /// Whatever was written into the file by hand.
+    pub fn repair(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.own.retain(|o| clean(o) == *o && !o.is_empty() && seen.insert(o.clone()));
+    }
 }
 
 /// Packages that come with Windows, without their publisher. Bigger programs that merely come along, such as Xbox and
@@ -163,6 +256,34 @@ pub fn folder(id: &str, name: &str, target: &str, args: bool, windows: &str) -> 
 mod tests {
     use super::*;
     const WIN: &str = r"C:\WINDOWS";
+
+    #[test]
+    fn apps_move_between_folders() {
+        let mut f = Folders::default();
+        let (sys, own) = (Some(Folder::System), |n: &str| Some(Place::Own(n.into())));
+        assert_eq!(f.of("a", sys), Some(Place::Built(Folder::System)));
+        assert_eq!((f.add("Games"), f.add(" Games "), f.add("#")), ("Games".into(), "Games 2".into(), "2".into()));
+        f.put("a", sys, own("Games").as_ref());
+        f.put("b", None, Some(&Place::Built(Folder::Coding)));
+        f.put("c", sys, None);
+        assert_eq!((f.of("a", sys), f.of("b", None), f.of("c", sys)), (own("Games"), Some(Place::Built(Folder::Coding)), None));
+        // Back where it belongs there is nothing to remember.
+        f.put("c", sys, Some(&Place::Built(Folder::System)));
+        assert!(!f.apps.contains_key("c"));
+        assert_eq!(f.rename("Games", "Games 2"), None);
+        assert_eq!(f.rename("Games", "  "), None);
+        assert_eq!(f.rename("Games", "Play").as_deref(), Some("Play"));
+        assert_eq!(f.of("a", sys), own("Play"));
+        f.remove("Play");
+        assert_eq!(f.of("a", sys), Some(Place::Built(Folder::System)));
+    }
+    #[test]
+    fn folders_written_by_hand() {
+        let mut f = Folders { own: ["A", "A", "", "#none", " B"].map(String::from).to_vec(), apps: [("x".to_string(), "Gone".to_string())].into() };
+        f.repair();
+        assert_eq!(f.own, ["A"]);
+        assert_eq!(f.of("x", None), None);
+    }
 
     #[test]
     fn what_comes_with_windows() {

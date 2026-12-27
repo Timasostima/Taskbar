@@ -1,7 +1,7 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::folders::Folder;
+use smooth_core::folders::{Folder, Place};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::apps::App;
@@ -14,6 +14,8 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
+/// Above the apps in a folder the user made: its name, and a button to delete it.
+const NAME: f32 = 50.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -30,27 +32,37 @@ fn listed(st: &State) -> Vec<&App> {
     let windows = std::env::var("SystemRoot").unwrap_or_default();
     st.apps.iter().filter(|a| !smooth_core::clutter::clutter(&a.name, &a.target, &windows)).collect()
 }
-fn folder_name(f: Folder) -> &'static str {
+pub fn folder_name(f: &Place) -> &str {
     match f {
-        Folder::System => tr("System apps"),
-        Folder::Drivers => tr("Drivers & tools"),
-        Folder::Coding => tr("Coding"),
+        Place::Built(Folder::System) => tr("System apps"),
+        Place::Built(Folder::Drivers) => tr("Drivers & tools"),
+        Place::Built(Folder::Coding) => tr("Coding"),
+        Place::Own(name) => name,
     }
+}
+/// All folders, those the user made last.
+pub fn places(st: &State) -> Vec<Place> {
+    Folder::ALL.into_iter().map(Place::Built).chain(st.cfg.folders.own.iter().cloned().map(Place::Own)).collect()
 }
 /// One place in the list of all apps.
 enum Entry<'a> {
-    Folder(Folder, Vec<&'a App>),
+    Folder(Place, Vec<&'a App>),
     App(&'a App),
 }
-/// The list as it is shown: the folders that have something in them, then everything that is in none.
+/// The list as it is shown: the folders that have something in them or were made by the user, then everything that is in none.
 fn entries(st: &State) -> Vec<Entry<'_>> {
     let apps = listed(st);
-    let folders = Folder::ALL.iter().map(|f| (*f, apps.iter().copied().filter(|a| a.folder == Some(*f)).collect::<Vec<_>>())).filter(|f| !f.1.is_empty());
-    folders.map(|(f, v)| Entry::Folder(f, v)).chain(apps.iter().filter(|a| a.folder.is_none()).map(|a| Entry::App(a))).collect()
+    if apps.is_empty() {
+        return vec![];
+    }
+    let apps: Vec<(&App, Option<Place>)> = apps.into_iter().map(|a| (a, st.cfg.folders.of(&a.id, a.folder))).collect();
+    let inside = |f: &Place| apps.iter().filter(|a| a.1.as_ref() == Some(f)).map(|a| a.0).collect::<Vec<_>>();
+    let folders = places(st).into_iter().map(|f| (inside(&f), f)).filter(|(v, f)| !v.is_empty() || matches!(f, Place::Own(_)));
+    folders.map(|(v, f)| Entry::Folder(f, v)).chain(apps.iter().filter(|a| a.1.is_none()).map(|a| Entry::App(a.0))).collect()
 }
 /// How tall the content of a folder is, with the space below it.
-fn inside(apps: usize) -> f32 {
-    apps.div_ceil(COLS) as f32 * TILE + 10.0
+fn inside(f: &Place, apps: usize) -> f32 {
+    apps.div_ceil(COLS) as f32 * TILE + if matches!(f, Place::Own(_)) { NAME } else { 0.0 } + 10.0
 }
 /// How tall the list of all apps is, with its title.
 fn all_height(st: &State) -> f32 {
@@ -59,7 +71,7 @@ fn all_height(st: &State) -> f32 {
         return 0.0;
     }
     let open = v.iter().find_map(|e| match e {
-        Entry::Folder(f, apps) if st.folder == Some(*f) => Some(inside(apps.len())),
+        Entry::Folder(f, apps) if st.folder.as_ref() == Some(f) => Some(inside(f, apps.len())),
         _ => None,
     });
     34.0 + v.len().div_ceil(COLS) as f32 * TILE + open.unwrap_or(0.0)
@@ -131,13 +143,17 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
 }
 
 /// A folder shows the first of its apps, small, and opens below its row.
-fn folder(ui: &mut Ui, r: Rect, f: Folder, apps: &[&App]) {
-    let (c, open) = (ui.c, ui.st.folder == Some(f));
+fn folder(ui: &mut Ui, r: Rect, f: &Place, apps: &[&App]) {
+    let (c, open) = (ui.c, ui.st.folder.as_ref() == Some(f));
     let q = r.inset(4.0, 3.0);
     if open {
         ui.p.fill(q, 16.0, c.card);
     }
-    ui.spot(q, folder_name(f), 16.0, Act::Folder(f)).role = Role::Toggle(open);
+    let s = ui.spot(q, folder_name(f), 16.0, Act::Folder(f.clone()));
+    s.role = Role::Toggle(open);
+    if let Place::Own(name) = f {
+        s.alt = Act::Open(What::Menu(Menu::Folder(name.clone())));
+    }
     let pic = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
     ui.p.fill(pic, 11.0, c.track);
     for (i, a) in apps.iter().take(4).enumerate() {
@@ -184,17 +200,25 @@ pub fn body(ui: &mut Ui) {
             match e {
                 Entry::App(app) => tile(ui, r, &app.id),
                 Entry::Folder(f, apps) => {
-                    folder(ui, r, *f, apps);
-                    if st.folder == Some(*f) {
-                        open = Some(apps);
+                    folder(ui, r, f, apps);
+                    if st.folder.as_ref() == Some(f) {
+                        open = Some((f, apps));
                     }
                 }
             }
         }
-        if let Some(apps) = open {
-            let mut card = a.cut_top(inside(apps.len()));
+        if let Some((f, apps)) = open {
+            let mut card = a.cut_top(inside(f, apps.len()));
             card.cut_bottom(10.0);
             ui.card(card);
+            if let Place::Own(name) = f {
+                let mut top = card.cut_top(NAME).inset(9.0, 8.0);
+                ui.field(top.cut_left(260.0), Field::Folder, tr("Name of the folder"), None, 13.0);
+                if st.field == Some(Field::Folder) {
+                    ui.out.start = Some(card);
+                }
+                ui.icon_button(top.cut_right(36.0).center(34.0, 34.0), g::DELETE, tr("Delete folder"), Act::DeleteFolder(name.clone())).tip = Some(tr("Delete folder").into());
+            }
             for row in apps.chunks(COLS) {
                 for (app, r) in row.iter().zip(card.cut_top(TILE).columns(COLS, 0.0)) {
                     tile(ui, r, &app.id);

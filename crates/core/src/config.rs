@@ -138,6 +138,7 @@ pub struct Config {
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
+    pub folders: crate::folders::Folders,
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
@@ -438,6 +439,7 @@ impl Config {
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
+            folders: section(&t, "folders"),
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
@@ -469,6 +471,7 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.folders.repair();
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {

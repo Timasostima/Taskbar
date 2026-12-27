@@ -10,7 +10,7 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::folders::Folder;
+use smooth_core::folders::{Folder, Place};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
@@ -100,7 +100,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" | "start-folder" => {
-            st.folder = (name == "start-folder").then_some(Folder::System);
+            st.folder = (name == "start-folder").then_some(Place::Built(Folder::System));
+            What::Start
+        }
+        "start-own" => {
+            let name = st.cfg.folders.add(tr("New folder"));
+            for id in ["Notes", "Tablet"] {
+                st.cfg.folders.put(id, st.app(id).and_then(|a| a.folder), Some(&Place::Own(name.clone())));
+            }
+            st.drafts.insert(Field::Folder, TextBox::new(&name));
+            st.folder = Some(Place::Own(name));
+            st.taskbar_pins.clear();
+            st.recent.clear();
             What::Start
         }
         "search" => {
@@ -211,6 +222,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-folders" => What::Menu(Menu::Folders("Notes".into())),
         "menu-font" => What::Menu(Menu::Font),
         "menu-cursor" => What::Menu(Menu::Cursor),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),

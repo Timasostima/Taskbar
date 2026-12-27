@@ -171,6 +171,8 @@ pub struct App {
     engine: Option<std::time::SystemTime>,
     /// The set of cursors that is shown, and its colour.
     cursor: (String, Option<Color>),
+    /// What was typed in a menu, and when the last letter came.
+    pub letters: (String, Option<Instant>),
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -249,6 +251,11 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 }
 
 /// Whether live glass has to do without its blur: Windows turns that off while it saves the battery, and leaves black.
+/// `SMOOTH_SAVER` in a test looks as if the battery were nearly empty.
+fn battery(test: bool) -> Option<power::Battery> {
+    let saver = test && std::env::var_os("SMOOTH_SAVER").is_some();
+    power::battery().map(|b| power::Battery { saver: b.saver || saver, ..b })
+}
 fn blur_is_off(glass: Glass, battery: Option<power::Battery>) -> bool {
     glass == Glass::Live && battery.is_some_and(|b| b.saver)
 }
@@ -269,7 +276,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
-        st.battery = power::battery();
+        st.battery = battery(run.hands_off);
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
@@ -301,6 +308,7 @@ impl App {
             walls: HashMap::new(),
             engine: None,
             cursor: Default::default(),
+            letters: Default::default(),
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
@@ -1618,7 +1626,7 @@ impl App {
 
     fn power(&mut self) -> bool {
         let (before, saving) = (self.st.battery, self.saving());
-        let b = power::battery();
+        let b = battery(self.run.hands_off);
         if b != before {
             self.st.battery = b;
             self.dirty |= topic::POWER;
@@ -1852,6 +1860,7 @@ impl App {
             What::Menu(Menu::Cursor) => self.st.cursors = os::cursor::schemes(),
             _ => {}
         }
+        self.letters.0.clear();
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {

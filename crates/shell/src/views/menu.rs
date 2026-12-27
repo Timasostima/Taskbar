@@ -3,6 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::{Align, Shared};
+use smooth_core::folders::Place;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -79,11 +80,31 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if st.cfg.search.all_apps && st.app(id).is_some() {
+                v.push(i(g::FOLDER, tr("Move to a folder…"), Act::Open(What::Menu(Menu::Folders(id.clone())))));
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
             v
+        }
+        Menu::Folders(id) => {
+            let usual = st.app(id).and_then(|a| a.folder);
+            let now = st.cfg.folders.of(id, usual);
+            let line = |to: Option<Place>, label: &str| {
+                let (id, chosen) = (id.clone(), now == to);
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.folders.put(&id, usual, to.as_ref())));
+                Some(Item { chosen, ..i(if chosen { g::CHECK } else { NONE }, label, act)? })
+            };
+            let mut v = vec![line(None, tr("In no folder")), None];
+            v.extend(super::start::places(st).into_iter().map(|p| line(Some(p.clone()), super::start::folder_name(&p))));
+            v.push(None);
+            v.push(i(g::ADD, tr("New folder"), Act::NewFolder(id.clone())));
+            v
+        }
+        Menu::Folder(name) => {
+            vec![i(g::EDIT, tr("Rename"), Act::RenameFolder(name.clone())), None, bad(g::DELETE, tr("Delete folder"), Act::DeleteFolder(name.clone()))]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.

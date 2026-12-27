@@ -6,6 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use smooth_core::edit::TextBox;
+use smooth_core::folders::Place;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
@@ -245,8 +246,35 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Folder(f) => {
-                self.st.folder = (self.st.folder != Some(f)).then_some(f);
+                self.leave_folder();
+                self.st.folder = (self.st.folder.as_ref() != Some(&f)).then_some(f);
+                if let Some(Place::Own(name)) = &self.st.folder {
+                    self.st.drafts.insert(Field::Folder, TextBox::new(name));
+                }
                 self.dirty |= topic::VIEW;
+            }
+            Act::NewFolder(id) => {
+                self.leave_folder();
+                let usual = self.st.app(&id).and_then(|a| a.folder);
+                let mut name = String::new();
+                self.set(|c| {
+                    name = c.folders.add(tr("New folder"));
+                    c.folders.put(&id, usual, Some(&Place::Own(name.clone())));
+                });
+                self.name_folder(name);
+            }
+            Act::DeleteFolder(name) => {
+                self.leave_folder();
+                // It may just have been given another name.
+                let open = self.st.folder.clone();
+                self.set(|c| match open {
+                    Some(Place::Own(now)) if !c.folders.own.contains(&name) => c.folders.remove(&now),
+                    _ => c.folders.remove(&name),
+                });
+            }
+            Act::RenameFolder(name) => {
+                self.leave_folder();
+                self.name_folder(name);
             }
             Act::EventDelete(i) => {
                 if i < self.st.own.len() {
@@ -612,7 +640,29 @@ impl App {
                 }
             }
             Field::Name | Field::Github => self.set_field(None),
+            Field::Folder => self.leave_folder(),
         }
+    }
+    /// Take the name that is being written, and go back to the search.
+    pub fn leave_folder(&mut self) {
+        if self.st.field == Some(Field::Folder) {
+            self.set_field(Some(Field::Search));
+        }
+    }
+    /// Open a folder of the user with its name ready to be replaced.
+    fn name_folder(&mut self, name: String) {
+        if !self.st.draft(Field::Search).is_empty() {
+            // The folders are not there while something is searched for.
+            self.st.drafts.insert(Field::Search, TextBox::default());
+            self.edited(Field::Search);
+        }
+        let mut t = TextBox::new(&name);
+        t.select_all();
+        self.st.drafts.insert(Field::Folder, t);
+        self.st.folder = Some(Place::Own(name));
+        self.set_field(Some(Field::Folder));
+        self.reveal = true;
+        self.dirty |= topic::VIEW;
     }
     /// Fields that hold a setting take effect when they are left.
     pub fn commit_field(&mut self) {
@@ -620,6 +670,14 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Folder => {
+                let Some(Place::Own(old)) = self.st.folder.clone() else { return };
+                let mut now = None;
+                self.set(|c| now = c.folders.rename(&old, &t));
+                let name = now.unwrap_or(old);
+                self.st.drafts.insert(Field::Folder, TextBox::new(&name));
+                self.st.folder = Some(Place::Own(name));
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

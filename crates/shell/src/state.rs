@@ -6,7 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
-use smooth_core::folders::Folder;
+use smooth_core::folders::Place;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -66,6 +66,10 @@ pub enum Menu {
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    /// The folders an app can be moved to.
+    Folders(String),
+    /// A folder the user made.
+    Folder(String),
     File(String),
     Bar,
     Power,
@@ -119,6 +123,8 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
+    /// The name of the open folder.
+    Folder,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -206,7 +212,12 @@ pub enum Act {
     Day(Date),
     Month,
     /// Open or close a folder in the list of all apps.
-    Folder(Folder),
+    Folder(Place),
+    /// Make one and put this app in it.
+    NewFolder(String),
+    /// Write another name for one the user made.
+    RenameFolder(String),
+    DeleteFolder(String),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -431,7 +442,7 @@ pub struct State {
     pub day: Date,
     pub month: bool,
     /// The open one in the list of all apps.
-    pub folder: Option<Folder>,
+    pub folder: Option<Place>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,

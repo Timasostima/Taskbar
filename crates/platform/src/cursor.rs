@@ -4,7 +4,7 @@
 //! that this is due: on exit, by the guard process, or on the next start.
 use crate::util;
 use smooth_core::color::Color;
-use smooth_core::cursor::{moves, picture, tint};
+use smooth_core::cursor::{lines, moves, picture, tint, Lines};
 use std::path::PathBuf;
 use windows::core::*;
 use windows::Win32::System::Registry::*;
@@ -51,9 +51,11 @@ fn load(file: &str, color: Option<Color>, size: i32) -> Option<HCURSOR> {
         };
         let mut b = std::fs::read(file).ok()?;
         tint(&mut b, c);
-        let b = if moves(&b) { b } else { picture(&b, size as u32)? };
-        CreateIconFromResourceEx(&b, false, 0x30000, size, size, LR_DEFAULTCOLOR).ok().map(|h| HCURSOR(h.0))
+        make(&if moves(&b) { b } else { picture(&b, size as u32)? }, size)
     }
+}
+fn make(b: &[u8], size: i32) -> Option<HCURSOR> {
+    unsafe { CreateIconFromResourceEx(b, false, 0x30000, size, size, LR_DEFAULTCOLOR).ok().map(|h| HCURSOR(h.0)) }
 }
 
 /// Show this set of cursors, or the white one in a colour. Those a set leaves out stay as they are in Windows.
@@ -64,8 +66,9 @@ pub fn set(scheme: &str, color: Option<Color>) -> usize {
     let _ = std::fs::write(note(), "");
     let size = size();
     let all = files(if color.is_some() { WHITE } else { scheme });
-    let one = |(file, id): (&String, u32)| !file.is_empty() && load(file, color, size).is_some_and(|c| unsafe { SetSystemCursor(c, SYSTEM_CURSOR_ID(id)).is_ok() });
-    all.iter().zip(ORDER).map(one).filter(|ok| *ok).count()
+    let show = |c: Option<HCURSOR>, id| c.is_some_and(|c| unsafe { SetSystemCursor(c, SYSTEM_CURSOR_ID(id)).is_ok() });
+    let drawn = color.into_iter().flat_map(|c| [(Lines::Text, OCR_IBEAM), (Lines::Cross, OCR_CROSS)].map(|(l, id)| show(make(&lines(l, size as u32, c), size), id.0)));
+    all.iter().zip(ORDER).map(|(file, id)| !file.is_empty() && show(load(file, color, size), id)).chain(drawn).filter(|ok| *ok).count()
 }
 
 fn read_again() {
