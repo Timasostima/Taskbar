@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Fold, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, single, span, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -9,6 +9,7 @@ use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
+use smooth_core::folders::Goal;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Animated, Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -29,13 +30,22 @@ pub struct Cx<'a> {
 }
 
 const TILE: f32 = 480.0;
-/// Where strip `i` begins and how high it is. It ends on a whole pixel, or two strips would share one,
-/// and what is translucent would show a line there.
-fn strip(i: i32, total: f32, k: f32) -> (f32, f32) {
+/// Where the strips begin and how high they are. Each ends on a whole pixel, or two strips would share one,
+/// and what is translucent would show a line there. One also ends at each of the `cuts`, so that what is below can move.
+fn strips(total: f32, cuts: &[f32], k: f32) -> Vec<(f32, f32)> {
     let tile = tile(k);
-    let y = i as f32 * tile;
-    // A hair less than whole pixels, as layers round up.
-    (y, (tile - 0.01 / k).min(total - y).max(1.0))
+    let mut ends: Vec<f32> = cuts.iter().map(|c| (c * k).round() / k).filter(|c| *c > 1.0 && *c < total - 1.0).collect();
+    ends.sort_by(f32::total_cmp);
+    ends.push(total.max(1.0));
+    let mut v = vec![];
+    let mut from = 0.0;
+    for end in ends {
+        let n = ((end - from) / tile - 0.001).ceil().max(0.0) as i32;
+        // A hair less than whole pixels, as layers round up.
+        v.extend((0..n).map(|i| from + i as f32 * tile).map(|y| (y, (tile.min(end - y) - 0.01 / k).max(0.5 / k))));
+        from = end;
+    }
+    v
 }
 fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
@@ -55,12 +65,53 @@ pub enum Place {
     Body(usize),
 }
 
+/// One of the strips. That of a card which opens or closes shows only as much as there is room for.
+struct Strip {
+    layer: Layer,
+    _room: Option<CompositionRoundedRectangleGeometry>,
+}
+
+/// A card that is open between the rows, or was a moment ago. What is below it makes room and comes back, all on the same spring:
+/// then the distances of several of them simply add up, however often they are opened and closed on the way.
+struct Flap {
+    key: String,
+    /// Its top, and the room it takes in the end: none when it closes.
+    y: f32,
+    h: f32,
+    /// The part of the room that is the card.
+    part: f32,
+    round: f32,
+    /// The room it has at the moment, in pixels.
+    open: Animated,
+    fresh: bool,
+    /// What was in it, while it closes, and how far below its top.
+    ghost: Vec<(Layer, f32)>,
+}
+impl Flap {
+    fn new(f: &Fold, open: f32) -> Flap {
+        Flap { key: f.key.clone(), y: f.y, h: f.h, part: f.card / f.h, round: f.round, open: Animated::new(open), fresh: true, ghost: vec![] }
+    }
+    fn has(&self, y: f32) -> bool {
+        self.h > 0.0 && y > self.y - 1.0 && y < self.y + self.h - 1.0
+    }
+}
+/// Two cards of the same row begin at the same height.
+fn level(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1.0
+}
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
-    strips: BTreeMap<i32, Layer>,
+    strips: BTreeMap<usize, Strip>,
+    bounds: Vec<(f32, f32)>,
+    flaps: Vec<Flap>,
+    /// What the flaps move on.
+    on: Option<Spring>,
     hover: Frame,
+    /// Where the highlight is.
+    lit: Option<(Rect, f32)>,
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
@@ -79,7 +130,7 @@ struct Body {
 }
 
 impl Body {
-    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32) -> Result<Body> {
+    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32, fold: Option<&Fold>) -> Result<Body> {
         let c = &cx.gfx.compositor;
         let k = cx.scale;
         let a = px(area, k);
@@ -98,11 +149,15 @@ impl Body {
         thumb.SetClip(&c.CreateGeometricClipWithGeometry(&ends)?)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body {
+        let mut b = Body {
             clip,
             scroller,
             strips: BTreeMap::new(),
+            bounds: vec![],
+            flaps: fold.map(|f| Flap::new(f, f.h * k)).into_iter().collect(),
+            on: None,
             hover,
+            lit: None,
             ring: None,
             focus: None,
             caret: None,
@@ -114,22 +169,149 @@ impl Body {
             offset: Animated::new(0.0),
             marked: Animated::new(0.0),
             out: Out::default(),
-        })
+        };
+        b.cut(k);
+        Ok(b)
+    }
+    fn cut(&mut self, k: f32) {
+        let cuts: Vec<f32> = self.flaps.iter().flat_map(|f| [f.y, f.y + f.h]).collect();
+        self.bounds = strips(self.total, &cuts, k);
+    }
+    /// Is this the card that is open?
+    fn folds(&mut self, cx: &Cx, fold: Option<&Fold>) -> bool {
+        match (self.flaps.iter_mut().find(|f| f.h > 0.0), fold) {
+            (None, None) => true,
+            (Some(f), Some(n)) if f.y == n.y && f.h == n.h && (f.key == n.key || !cx.st.cfg.folders.has(&f.key)) => {
+                // It may have got another name.
+                f.key.clone_from(&n.key);
+                true
+            }
+            _ => false,
+        }
+    }
+    /// How far what belongs at `y` is from there, in pixels, and how fast it moves. `card`: the top of the card it is in.
+    fn astray(&self, y: f32, card: Option<f32>, k: f32, now: Instant) -> (f32, f32) {
+        let above = self.flaps.iter().filter(|f| match card {
+            Some(c) => f.y < c - 1.0,
+            None => f.y + f.h < y + 1.0,
+        });
+        above.map(|f| (f.open.at(now), f.h * k)).fold((0.0, 0.0), |s, ((x, v), h)| (s.0 + x - h, s.1 + v))
+    }
+    /// Put a strip where it belongs, from where it is now. `card` as above, with its corners.
+    fn lay(&self, cx: &Cx, l: &Layer, y: f32, card: Option<(f32, f32)>, now: Instant) -> Result<Option<CompositionRoundedRectangleGeometry>> {
+        let (k, c) = (cx.scale, &cx.gfx.compositor);
+        let top = (y * k).round();
+        let (d, speed) = self.astray(y, card.map(|c| c.0), k, now);
+        let on = self.on.filter(|_| d.abs() > 0.01 || speed.abs() > 0.01);
+        l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
+        let mut slip = None;
+        if let Some(s) = on {
+            launch(&l.visual, h!("Offset.Y"), (top + d, speed), top, s)?;
+            let p = c.CreatePropertySet()?;
+            p.InsertScalar(h!("d"), d)?;
+            launch(&p, h!("d"), (d, speed), 0.0, s)?;
+            slip = Some(p);
+        }
+        if self.limit() > 0.0 {
+            soft_edges(cx.gfx, l, &self.scroller.cast()?, top, slip.as_ref(), self.area.h * k, self.total * k, 26.0 * k)?;
+        } else {
+            l.visual.SetBrush(l.brush())?;
+        }
+        let Some((card, round)) = card else { return Ok(None) };
+        let row = || self.flaps.iter().filter(|f| level(f.y, card));
+        let Some(s) = self.on.filter(|_| row().any(|f| !f.open.settled(now))) else { return Ok(None) };
+        let (x, v, to) = row().map(|f| (f.open.at(now), f)).fold((0.0, 0.0, 0.0), |s, ((x, v), f)| (s.0 + x * f.part, s.1 + v * f.part, s.2 + f.h * k * f.part));
+        let g = c.CreateRoundedRectangleGeometry()?;
+        g.SetOffset(Vector2 { X: 0.0, Y: (card * k).round() - top })?;
+        g.SetSize(Vector2 { X: self.area.w * k, Y: x.max(0.0) })?;
+        g.SetCornerRadius(Vector2 { X: round * k, Y: round * k })?;
+        launch(&g, h!("Size.Y"), (x, v), to, s)?;
+        l.visual.SetClip(&c.CreateGeometricClipWithGeometry(&g)?)?;
+        Ok(Some(g))
+    }
+    /// Go on from the list as it was. A card may open or close in it; returns what fades out, and when it is gone.
+    fn take_over(&mut self, cx: &Cx, old: &mut Body, fold: Option<&Fold>) -> Result<Vec<(ContainerVisual, Visual, Instant)>> {
+        let (k, now) = (cx.scale, Instant::now());
+        self.on = cx.motion.panel().map(|s| Spring::new(s.omega, 1.0));
+        let was = old.flaps.iter().find(|f| f.h > 0.0).map(|f| (f.y, f.h));
+        let mut flaps = vec![];
+        for mut f in std::mem::take(&mut old.flaps) {
+            f.fresh = false;
+            let renamed = |n: &Fold| f.h > 0.0 && level(n.y, f.y) && !cx.st.cfg.folders.has(&f.key);
+            if let Some(n) = fold.filter(|n| n.key == f.key || renamed(n)) {
+                flaps.push(Flap { open: f.open, fresh: false, ..Flap::new(n, 0.0) });
+                continue;
+            }
+            if self.on.is_none() || f.h == 0.0 && f.open.settled(now) {
+                continue;
+            }
+            if f.h > 0.0 {
+                let inside: Vec<usize> = old.strips.keys().copied().filter(|i| f.has(old.bounds[*i].0)).collect();
+                f.ghost = inside.into_iter().filter_map(|i| Some((old.strips.remove(&i)?.layer, old.bounds[i].0 - f.y))).collect();
+            }
+            // Its place in a list where only the new one is open.
+            let base = f.y - was.filter(|w| w.0 < f.y - 1.0).map_or(0.0, |w| w.1);
+            f.y = base + fold.filter(|n| n.y < base - 1.0).map_or(0.0, |n| n.h);
+            f.h = 0.0;
+            flaps.push(f);
+        }
+        let opens = fold.filter(|n| !flaps.iter().any(|f| f.key == n.key));
+        flaps.extend(opens.map(|n| Flap::new(n, 0.0)));
+        for f in &mut flaps {
+            f.open.go(now, f.h * k, self.on);
+        }
+        self.flaps = flaps;
+        self.cut(k);
+
+        let fading = cx.motion.popover();
+        let (from, kids) = (old.scroller.Children()?, self.scroller.Children()?);
+        let mut gone = vec![];
+        for f in &self.flaps {
+            for (l, dy) in &f.ghost {
+                from.Remove(&l.visual)?;
+                kids.InsertAtBottom(&l.visual)?;
+                self.lay(cx, l, f.y + dy, Some((f.y, f.round)), now)?;
+                fade(&l.visual, None, 0.0, fading, Duration::ZERO)?;
+                gone.push((self.scroller.clone(), l.visual.cast()?, now + fading));
+            }
+        }
+        // The highlight stays on what has not moved.
+        let still = self.flaps.iter().map(|f| f.y * k).fold(f32::MAX, f32::min);
+        if let Some((r, q)) = old.lit.filter(|(r, _)| !self.flaps.is_empty() && r.bottom() <= still + 1.0) {
+            self.hover.go(r, q, None, Duration::ZERO)?;
+            self.lit = old.lit;
+        }
+
+        (self.scroll, self.offset, self.marked) = (old.scroll, old.offset, old.marked);
+        if let Some(n) = opens {
+            self.scroll = self.reach(rect(0.0, n.y - n.row, self.area.w, n.row + n.card));
+        }
+        self.scroll = self.scroll.clamp(0.0, self.limit());
+        let on = self.on.filter(|_| !self.flaps.is_empty());
+        self.slide(-(self.scroll * k).round(), on)?;
+        // It must be in its place before it is seen for the first time.
+        self.mark(k, on)?;
+        Ok(gone)
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
         let tile = tile(k);
-        let last = ((self.total / tile).ceil() as i32 - 1).max(0);
+        let now = Instant::now();
         // On a long, quick scroll the list is still on its way: what it passes on the way must be there too.
-        let seen = -self.offset.value(Instant::now()) / k;
-        let (top, bottom) = (self.scroll.min(seen), self.scroll.max(seen));
-        let from = (((top - tile * 0.5) / tile).floor() as i32).clamp(0, last);
-        let to = (((bottom + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        let seen = -self.offset.value(now) / k;
+        // The same goes for what a card pushes out of the view or lets back in.
+        let astray = self.flaps.iter().map(|f| f.open.value(now) / k - f.h).sum::<f32>();
+        let (top, bottom) = (self.scroll.min(seen) - astray.max(0.0), self.scroll.max(seen) - astray.min(0.0));
+        let near = |b: &(f32, f32)| b.0 + b.1 > top - tile * 0.5 && b.0 < bottom + self.area.h + tile * 0.5;
+        let last = self.bounds.len() - 1;
+        let from = self.bounds.iter().position(near).unwrap_or(last);
+        let to = self.bounds.iter().rposition(near).unwrap_or(last);
         let kids = self.scroller.Children()?;
-        self.strips.retain(|i, l| {
-            let keep = (from - !again as i32..=to + !again as i32).contains(i);
+        let spare = !again as usize;
+        self.strips.retain(|i, s| {
+            let keep = i + spare >= from && *i <= to + spare;
             if !keep {
-                let _ = kids.Remove(&l.visual);
+                let _ = kids.Remove(&s.layer.visual);
             }
             keep
         });
@@ -137,12 +319,12 @@ impl Body {
             if self.strips.contains_key(&i) && !again {
                 continue;
             }
-            let (y, h) = strip(i, self.total, k);
+            let (y, h) = self.bounds[i];
             let fresh = !self.strips.contains_key(&i);
             if fresh {
-                self.strips.insert(i, cx.gfx.layer()?);
+                self.strips.insert(i, Strip { layer: cx.gfx.layer()?, _room: None });
             }
-            let l = &self.strips[&i];
+            let l = &self.strips[&i].layer;
             let out = &mut self.out;
             l.paint(self.area.w, h, k, |p| {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
@@ -152,12 +334,13 @@ impl Body {
                 })
             })?;
             if fresh {
-                let top = (y * k).round();
-                l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
-                if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
+                let card = self.flaps.iter().find(|f| f.has(y));
+                let room = self.lay(cx, l, y, card.map(|f| (f.y, f.round)), now)?;
+                if card.is_some_and(|f| f.fresh && !f.open.settled(now)) {
+                    fade(&l.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
+                self.strips.get_mut(&i).unwrap()._room = room;
             }
         }
         match self.out.ring {
@@ -194,16 +377,21 @@ impl Body {
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+        self.go(cx, w, self.reach(r), spring)
+    }
+    /// How far to scroll for that.
+    fn reach(&self, r: Rect) -> f32 {
         // Clear of the edges, where everything fades. At the top the heading above it comes along.
         const EDGE: f32 = 24.0;
         if r.y < 60.0 {
-            self.go(cx, w, 0.0, spring)
+            0.0
         } else if r.y - EDGE < self.scroll {
-            self.go(cx, w, r.y - EDGE, spring)
+            r.y - EDGE
         } else if r.bottom() + EDGE > self.scroll + self.area.h {
-            self.go(cx, w, r.bottom() + EDGE - self.area.h, spring)
+            // Of what is too tall, rather the beginning.
+            (r.bottom() + EDGE - self.area.h).min(r.y - EDGE)
         } else {
-            Ok(())
+            self.scroll
         }
     }
     fn limit(&self) -> f32 {
@@ -254,18 +442,20 @@ fn run(v: &impl Interface, at: &mut Animated, x: f32, y: f32, spring: Option<Spr
     let from = at.value(now);
     let speed = at.go(now, y, spring);
     match spring {
-        Some(s) if !at.settled(now) => {
-            let v: Visual = v.cast()?;
-            let a = v.Compositor()?.CreateSpringScalarAnimation()?;
-            a.SetDampingRatio(s.zeta)?;
-            a.SetPeriod(span(s.period()))?;
-            a.SetInitialValue(&single(from)?)?;
-            a.SetInitialVelocity(speed)?;
-            a.SetFinalValue(&single(y)?)?;
-            v.StartAnimation(h!("Offset.Y"), &a)
-        }
+        Some(s) if !at.settled(now) => launch(v, h!("Offset.Y"), (from, speed), y, s),
         _ => glide(v, x, y, None),
     }
+}
+/// Send a number of something to `to`, from a value and with a speed that are known.
+fn launch(o: &impl Interface, name: &HSTRING, (from, speed): (f32, f32), to: f32, s: Spring) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    let a = o.Compositor()?.CreateSpringScalarAnimation()?;
+    a.SetDampingRatio(s.zeta)?;
+    a.SetPeriod(span(s.period()))?;
+    a.SetInitialValue(&single(from)?)?;
+    a.SetInitialVelocity(speed)?;
+    a.SetFinalValue(&single(to)?)?;
+    o.StartAnimation(name, &a)
 }
 
 /// A sprite on screen. A picture has two parts: the outer one glides to its place and grows under
@@ -380,22 +570,23 @@ impl Page {
         match self.out.body {
             Some((area, total)) => {
                 let first = self.body.is_none();
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                let fold = self.out.fold.clone();
+                if swap || self.body.as_mut().is_none_or(|b| b.area != area || b.total != total || !b.folds(cx, fold.as_ref())) {
                     let was = self.body.take();
-                    let mut b = Body::new(cx, &self.root, area, total)?;
+                    let mut b = Body::new(cx, &self.root, area, total, fold.as_ref())?;
                     if swap {
                         b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
                             self.retire(cx, old)?;
                         }
-                    } else if let Some(old) = was {
+                        b.mark(k, None)?;
+                    } else if let Some(mut old) = was {
+                        self.gone.extend(b.take_over(cx, &mut old, fold.as_ref())?);
                         self.drop_part(&old.clip);
-                        b.scroll = old.scroll.clamp(0.0, b.limit());
-                        b.slide(-(b.scroll * k).round(), None)?;
+                    } else {
+                        b.mark(k, None)?;
                     }
-                    // It must be in its place before it is seen for the first time.
-                    b.mark(k, None)?;
                     self.body = Some(b);
                 }
                 let b = self.body.as_mut().unwrap();
@@ -685,6 +876,19 @@ impl Page {
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
     }
+    /// Where something dragged would go if it was let go of there.
+    pub fn goal(&self, x: f32, y: f32) -> Option<&Goal> {
+        let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
+        let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
+        b.out.goals.iter().rev().find(|g| g.0.contains(bx, by)).map(|g| &g.1)
+    }
+    /// How close a point is to the upper end of the scrolled part, down to -1, or to the lower, up to 1.
+    pub fn brink(&self, y: f32) -> f32 {
+        const NEAR: f32 = 44.0;
+        let Some(b) = self.body.as_ref().filter(|b| b.limit() > 0.0) else { return 0.0 };
+        let (up, down) = ((b.area.y + NEAR - y) / NEAR, (y - b.area.bottom() + NEAR) / NEAR);
+        down.clamp(0.0, 1.0) - up.clamp(0.0, 1.0)
+    }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
             Place::Chrome(i) => self.out.spots.get(i),
@@ -750,9 +954,10 @@ impl Page {
                 done[0] = true;
             }
             Some((Place::Body(_), r, q)) => {
-                if let Some(b) = &self.body {
+                if let Some(b) = &mut self.body {
                     let r = px(r, k);
                     b.hover.go(r, q * k, near(&b.hover, r), time)?;
+                    b.lit = Some((r, q * k));
                     done[1] = true;
                 }
             }
@@ -761,8 +966,9 @@ impl Page {
         if let Some(f) = self.hover.as_ref().filter(|_| !done[0]) {
             f.hide(time)?;
         }
-        if let Some(b) = self.body.as_ref().filter(|_| !done[1]) {
+        if let Some(b) = self.body.as_mut().filter(|_| !done[1]) {
             b.hover.hide(time)?;
+            b.lit = None;
         }
         Ok(())
     }
@@ -954,11 +1160,19 @@ mod tests {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
             for size in [0.88, 1.0, 1.14, 1.3] {
                 let k: f32 = screen * size;
-                for i in 0..20 {
-                    let (y, h) = strip(i, 1e5, k);
-                    let next = strip(i + 1, 1e5, k).0;
-                    assert_eq!((y * k).round() + (h * k).ceil(), (next * k).round(), "strip {i} at {k}");
-                    assert!(((y * k) - (y * k).round()).abs() < 0.01);
+                for cuts in [vec![], vec![100.3], vec![700.0, 1210.6], vec![480.0], vec![0.0, 300.0, 300.0]] {
+                    let v = strips(5000.4, &cuts, k);
+                    for w in v.windows(2) {
+                        let ((y, h), next) = (w[0], w[1].0);
+                        assert_eq!((y * k).round() + (h * k).ceil(), (next * k).round(), "strip at {y}, {k}, {cuts:?}");
+                        assert!(((y * k) - (y * k).round()).abs() < 0.01);
+                        assert!(h <= tile(k));
+                    }
+                    for c in cuts.iter().filter(|c| **c > 0.0) {
+                        assert!(v.iter().any(|s| (s.0 * k).round() == (c * k).round()), "nothing begins at {c}");
+                    }
+                    let (y, h) = v[v.len() - 1];
+                    assert!(((y + h) - 5000.4).abs() < 0.1);
                 }
             }
         }

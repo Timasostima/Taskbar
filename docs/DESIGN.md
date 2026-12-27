@@ -87,6 +87,14 @@ testing, keyboard focus, hover frames and screen readers. There is no tree of wi
 Everything that changes has a topic (a bit). A message sets bits, and a surface repaints if it cares about one of them. Long lists are
 painted in strips, only near what is visible.
 
+A folder in the list of all apps opens as a card below its row (`Fold` in `ui.rs`). The strips are cut at its edges, so nothing has to be painted
+again while it opens: what is below moves on a spring, and the card is clipped to the room there is. All cards share one critically damped spring,
+so the distances of several that open and close at once simply add up, and a click in the middle goes on from the place and speed of that moment.
+
+What is dragged there hangs on the pointer in a window of its own. The view records where it can be let go (`Out::goals`), and `core/folders.rs`
+decides what is welcome where. Folders are known by a key: the usual three keep theirs (`#system`) whatever they are called, so they go on
+filling by themselves. The key of any other is its name.
+
 Direct2D draws into composition surfaces. The device is WARP, Windows' software rasteriser: the pictures are small and
 rarely change, and on the computer this was written on the driver of a hardware device alone took the program from 31 to 110 MB. The blur, the springs and the blending are done by
 the compositor on the graphics card either way. The device can be lost at any time, so everything on it can be rebuilt.

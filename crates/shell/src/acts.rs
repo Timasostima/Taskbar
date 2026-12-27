@@ -6,7 +6,6 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use smooth_core::edit::TextBox;
-use smooth_core::folders::Place;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
@@ -246,35 +245,22 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Folder(f) => {
-                self.leave_folder();
+                let f = self.settled(f);
+                self.st.drafts.insert(Field::Folder, TextBox::new(self.st.cfg.folders.name(&f)));
                 self.st.folder = (self.st.folder.as_ref() != Some(&f)).then_some(f);
-                if let Some(Place::Own(name)) = &self.st.folder {
-                    self.st.drafts.insert(Field::Folder, TextBox::new(name));
-                }
                 self.dirty |= topic::VIEW;
             }
             Act::NewFolder(id) => {
                 self.leave_folder();
-                let usual = self.st.app(&id).and_then(|a| a.folder);
-                let mut name = String::new();
-                self.set(|c| {
-                    name = c.folders.add(tr("New folder"));
-                    c.folders.put(&id, usual, Some(&Place::Own(name.clone())));
-                });
-                self.name_folder(name);
+                self.new_folder(&[id]);
             }
-            Act::DeleteFolder(name) => {
-                self.leave_folder();
-                // It may just have been given another name.
-                let open = self.st.folder.clone();
-                self.set(|c| match open {
-                    Some(Place::Own(now)) if !c.folders.own.contains(&name) => c.folders.remove(&now),
-                    _ => c.folders.remove(&name),
-                });
+            Act::DeleteFolder(f) => {
+                let f = self.settled(f);
+                self.set(|c| c.folders.remove(&f));
             }
-            Act::RenameFolder(name) => {
-                self.leave_folder();
-                self.name_folder(name);
+            Act::RenameFolder(f) => {
+                let f = self.settled(f);
+                self.name_folder(f);
             }
             Act::EventDelete(i) => {
                 if i < self.st.own.len() {
@@ -649,17 +635,36 @@ impl App {
             self.set_field(Some(Field::Search));
         }
     }
-    /// Open a folder of the user with its name ready to be replaced.
-    fn name_folder(&mut self, name: String) {
+    /// The same, for something that is about to happen to a folder. Returns its key, which may be another one with the new name.
+    pub fn settled(&mut self, key: String) -> String {
+        self.leave_folder();
+        match &self.st.folder {
+            Some(now) if !self.st.cfg.folders.has(&key) => now.clone(),
+            _ => key,
+        }
+    }
+    /// Make a folder of these apps and ask for its name.
+    pub fn new_folder(&mut self, apps: &[String]) {
+        let apps: Vec<_> = apps.iter().map(|id| (id, self.st.app(id).and_then(|a| a.folder))).collect();
+        let mut c = self.st.cfg.folders.clone();
+        let key = c.add(tr("New folder"));
+        for (id, usual) in apps {
+            c.put(id, usual, Some(&key));
+        }
+        self.set(|all| all.folders = c);
+        self.name_folder(key);
+    }
+    /// Open a folder with its name ready to be replaced.
+    fn name_folder(&mut self, key: String) {
         if !self.st.draft(Field::Search).is_empty() {
             // The folders are not there while something is searched for.
             self.st.drafts.insert(Field::Search, TextBox::default());
             self.edited(Field::Search);
         }
-        let mut t = TextBox::new(&name);
+        let mut t = TextBox::new(self.st.cfg.folders.name(&key));
         t.select_all();
         self.st.drafts.insert(Field::Folder, t);
-        self.st.folder = Some(Place::Own(name));
+        self.st.folder = Some(key);
         self.set_field(Some(Field::Folder));
         self.reveal = true;
         self.dirty |= topic::VIEW;
@@ -671,12 +676,12 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Folder => {
-                let Some(Place::Own(old)) = self.st.folder.clone() else { return };
+                let Some(old) = self.st.folder.clone() else { return };
                 let mut now = None;
                 self.set(|c| now = c.folders.rename(&old, &t));
-                let name = now.unwrap_or(old);
-                self.st.drafts.insert(Field::Folder, TextBox::new(&name));
-                self.st.folder = Some(Place::Own(name));
+                let key = now.unwrap_or(old);
+                self.st.drafts.insert(Field::Folder, TextBox::new(self.st.cfg.folders.name(&key)));
+                self.st.folder = Some(key);
             }
             Field::Github => {
                 // A pasted address of the profile is fine too.

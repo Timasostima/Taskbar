@@ -59,6 +59,8 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    /// Scroll the list something is dragged through.
+    Tug,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -630,6 +632,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Tug => self.tug(),
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -1330,6 +1333,7 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.moving = None;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -1806,6 +1810,10 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        if matches!(self.grab, crate::input::Grab::Tile { .. }) {
+            win::capture(None);
+            self.let_go();
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;

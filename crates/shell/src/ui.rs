@@ -3,6 +3,7 @@
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
+use smooth_core::folders::Goal;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -116,7 +117,7 @@ pub struct Spot {
     pub value: f32,
     /// Shown in a bubble while hovering.
     pub tip: Option<String>,
-    /// Can be dragged along the bar.
+    /// Can be dragged, along the bar or between the folders.
     pub drag: Option<String>,
     /// Something of the stash that can be dragged into other programs.
     pub take: Option<u64>,
@@ -154,12 +155,29 @@ impl PartialEq for Drawn {
     }
 }
 
+/// A card that is open in the scrolled part, below the row it belongs to. When it opens or closes, what is below makes room.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fold {
+    pub key: String,
+    /// Its top in the scrolled part.
+    pub y: f32,
+    /// How tall the card is, and how tall with the space below it.
+    pub card: f32,
+    pub h: f32,
+    pub round: f32,
+    /// The height of the row above it, which should stay in view.
+    pub row: f32,
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    pub fold: Option<Fold>,
+    /// Where something that is dragged can be let go; later ones lie on top.
+    pub goals: Vec<(Rect, Goal)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,

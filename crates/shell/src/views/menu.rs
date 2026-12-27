@@ -3,7 +3,6 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::{Align, Shared};
-use smooth_core::folders::Place;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -92,13 +91,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Folders(id) => {
             let usual = st.app(id).and_then(|a| a.folder);
             let now = st.cfg.folders.of(id, usual);
-            let line = |to: Option<Place>, label: &str| {
-                let (id, chosen) = (id.clone(), now == to);
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.folders.put(&id, usual, to.as_ref())));
+            let line = |to: Option<&String>, label: &str| {
+                let (id, chosen, to) = (id.clone(), now == to.map(String::as_str), to.cloned());
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.folders.put(&id, usual, to.as_deref())));
                 Some(Item { chosen, ..i(if chosen { g::CHECK } else { NONE }, label, act)? })
             };
             let mut v = vec![line(None, tr("In no folder")), None];
-            v.extend(super::start::places(st).into_iter().map(|p| line(Some(p.clone()), super::start::folder_name(&p))));
+            v.extend(st.cfg.folders.order.iter().map(|k| line(Some(k), st.cfg.folders.name(k))));
             v.push(None);
             v.push(i(g::ADD, tr("New folder"), Act::NewFolder(id.clone())));
             v

@@ -4,12 +4,14 @@ use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
-use crate::ui::Role;
+use crate::ui::{Ctx, Role, Ui};
 use crate::uia::Ask;
-use crate::views::topic;
+use crate::views::{start, topic};
 use crate::win::{self, Button, Ev};
+use smooth_compose::Bitmap;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
+use smooth_core::folders::{Folders, Goal, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
@@ -41,12 +43,19 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// An app or a folder from the list of all apps, and what of it hangs on the pointer.
+    Tile {
+        win: isize,
+        slot: Slot,
+        look: std::rc::Rc<Bitmap>,
+    },
 }
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
+const TILE_DRAG: f32 = 7.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
@@ -131,6 +140,12 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (slot, Some(_)) if self.screens[n].surface(*slot).is_some_and(|s| s.what == What::Start) => {
+                        if far > TILE_DRAG {
+                            let (slot, place) = (*slot, *place);
+                            self.pick_up(n, h, slot, place);
+                        }
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -177,6 +192,7 @@ impl App {
                 self.drag_island(n, i, x);
             }
             Grab::Window => {}
+            Grab::Tile { .. } => self.drag_tile(n),
         }
     }
 
@@ -338,7 +354,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Tile { .. }) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -480,6 +496,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Tile { .. } => self.put_down(true),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -511,6 +528,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Tile { .. } => self.put_down(false),
             Grab::Text(..) => {}
         }
     }
@@ -604,6 +622,91 @@ impl App {
         }
     }
 
+    // Arranging the list of all apps.
+
+    fn pick_up(&mut self, n: usize, h: isize, slot: Slot, place: Place) {
+        let tile = match self.screens[n].spot(slot, place).map(|(s, _)| s.act.clone()) {
+            Some(Act::Launch(id)) => Tile::App(id),
+            Some(Act::Folder(key)) => Tile::Folder(key),
+            _ => return,
+        };
+        self.squeeze(n, slot, false);
+        self.feel(n, slot, place, None);
+        self.point(n, None);
+        let tile = match tile {
+            Tile::Folder(key) => Tile::Folder(self.settled(key)),
+            app => {
+                self.leave_folder();
+                app
+            }
+        };
+        let ((w, h1), k) = (start::HELD, self.screens[n].scale);
+        let (pw, ph) = ((w * k).ceil() as u32, (h1 * k).ceil() as u32);
+        let (st, monitor) = (&self.st, self.screens[n].m.id);
+        let drawn = self.gfx.offscreen(pw, ph, k, |p| start::held(&mut Ui::new(p, st, Ctx { apps: 0, monitor, w, h: h1 }), &tile));
+        let Ok(bgra) = drawn else { return };
+        self.grab = Grab::Tile { win: h, slot, look: Bitmap::new(pw, ph, bgra) };
+        self.st.moving = Some((tile, None));
+        self.dirty |= topic::VIEW;
+        self.drag_tile(n);
+    }
+    fn drag_tile(&mut self, n: usize) {
+        let (Grab::Tile { slot, look, .. }, Some((tile, was))) = (&self.grab, &self.st.moving) else { return };
+        let (slot, at) = (*slot, self.last);
+        let _ = self.screens[n].hold(self.motion, look, start::HELD, at, 0.0);
+        let (x, y) = self.screens[n].desktop_point(at.0, at.1);
+        let page = self.screens[n].surface(slot).filter(|s| s.what == What::Start).and_then(|s| Some((s, s.local(x, y)?)));
+        let now = match tile {
+            Tile::App(id) => self.st.cfg.folders.of(id, self.st.app(id).and_then(|a| a.folder)),
+            Tile::Folder(_) => None,
+        };
+        let goal = page.and_then(|(s, (x, y))| s.page.goal(x, y)).filter(|g| Folders::welcomes(tile, now, g)).cloned();
+        let brink = page.map_or(0.0, |(s, (_, y))| s.page.brink(y));
+        if goal != *was {
+            self.st.moving = Some((tile.clone(), goal));
+            self.dirty |= topic::VIEW;
+        }
+        if brink == 0.0 {
+            self.cancel(Tick::Tug);
+        } else if !self.waiting(Tick::Tug) {
+            self.after(Tick::Tug, 25);
+        }
+    }
+    /// Held near the end of the list, it scrolls.
+    pub fn tug(&mut self) {
+        let Grab::Tile { win, slot, .. } = &self.grab else { return };
+        let (slot, Some(n)) = (*slot, self.index(*win)) else { return };
+        let y = self.screens[n].desktop_point(self.last.0, self.last.1).1;
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+            let (what, by) = (s.what.clone(), s.page.brink(y - s.rect.y) * 20.0);
+            s.page.scroll(cx, &what, by)
+        });
+        self.drag_tile(n);
+    }
+    fn put_down(&mut self, here: bool) {
+        self.cancel(Tick::Tug);
+        for s in &mut self.screens {
+            s.let_go(self.motion, true);
+        }
+        let Some((tile, goal)) = self.st.moving.take() else { return };
+        self.dirty |= topic::VIEW;
+        let Some(goal) = goal.filter(|_| here) else { return };
+        let usual = |st: &State, id: &str| st.app(id).and_then(|a| a.folder);
+        match (tile, goal) {
+            (Tile::App(id), Goal::With(other)) => self.new_folder(&[other, id]),
+            (Tile::App(id), Goal::Out) => {
+                let usual = usual(&self.st, &id);
+                self.set(|c| c.folders.put(&id, usual, None));
+            }
+            (Tile::App(id), Goal::Into(key)) => {
+                let usual = usual(&self.st, &id);
+                self.set(|c| c.folders.put(&id, usual, Some(&key)));
+            }
+            (Tile::Folder(key), Goal::Into(to)) => self.set(|c| c.folders.shift(&key, &to)),
+            (Tile::Folder(_), _) => {}
+        }
+    }
+
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -623,6 +726,9 @@ impl App {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
         });
+        if matches!(self.grab, Grab::Tile { .. }) {
+            return self.drag_tile(n);
+        }
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
@@ -809,6 +915,14 @@ impl App {
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
+        if matches!(self.grab, Grab::Tile { .. }) {
+            // Until it is let go only one key means something.
+            if k == VK_ESCAPE {
+                win::capture(None);
+                self.let_go();
+            }
+            return;
+        }
         if self.composing() {
             return;
         }

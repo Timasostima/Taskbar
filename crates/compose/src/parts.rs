@@ -218,8 +218,10 @@ impl Marquee {
 }
 
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
-/// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
-pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
+/// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights. A strip that is still on its way
+/// to its place has the distance as `d` in `slip`.
+#[allow(clippy::too_many_arguments)]
+pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, slip: Option<&CompositionPropertySet>, view: f32, total: f32, soft: f32) -> Result<()> {
     let c = &gfx.compositor;
     let g = c.CreateLinearGradientBrush()?;
     g.SetMappingMode(CompositionMappingMode::Absolute)?;
@@ -228,6 +230,9 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
     let expr = |e: String| -> Result<ExpressionAnimation> {
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
         e.SetReferenceParameter(h!("s"), scroller)?;
+        if let Some(p) = slip {
+            e.SetReferenceParameter(h!("p"), p)?;
+        }
         Ok(e)
     };
     // Nothing fades at an end that has been reached.
@@ -241,7 +246,8 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
         }
         g.ColorStops()?.Append(&s)?;
     }
-    g.StartAnimation(h!("Offset"), &expr(format!("Vector2(0, -s.Offset.Y - {y})"))?)?;
+    let more = if slip.is_some() { " - p.d" } else { "" };
+    g.StartAnimation(h!("Offset"), &expr(format!("Vector2(0, -s.Offset.Y - {y}{more})"))?)?;
     let b = c.CreateMaskBrush()?;
     b.SetSource(strip.brush())?;
     b.SetMask(&g)?;

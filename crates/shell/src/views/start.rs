@@ -1,7 +1,7 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::folders::{Folder, Place};
+use smooth_core::folders::{Goal, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::apps::App;
@@ -14,8 +14,10 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
-/// Above the apps in a folder the user made: its name, and a button to delete it.
+/// Above the apps in a folder: its name, and a button to delete it.
 const NAME: f32 = 50.0;
+/// Below the card of a folder.
+const GAP: f32 = 10.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -32,49 +34,41 @@ fn listed(st: &State) -> Vec<&App> {
     let windows = std::env::var("SystemRoot").unwrap_or_default();
     st.apps.iter().filter(|a| !smooth_core::clutter::clutter(&a.name, &a.target, &windows)).collect()
 }
-pub fn folder_name(f: &Place) -> &str {
-    match f {
-        Place::Built(Folder::System) => tr("System apps"),
-        Place::Built(Folder::Drivers) => tr("Drivers & tools"),
-        Place::Built(Folder::Coding) => tr("Coding"),
-        Place::Own(name) => name,
-    }
-}
-/// All folders, those the user made last.
-pub fn places(st: &State) -> Vec<Place> {
-    Folder::ALL.into_iter().map(Place::Built).chain(st.cfg.folders.own.iter().cloned().map(Place::Own)).collect()
-}
 /// One place in the list of all apps.
 enum Entry<'a> {
-    Folder(Place, Vec<&'a App>),
+    /// By its key.
+    Folder(&'a str, Vec<&'a App>),
     App(&'a App),
 }
-/// The list as it is shown: the folders that have something in them or were made by the user, then everything that is in none.
+/// The list as it is shown: the folders, then everything that is in none.
 fn entries(st: &State) -> Vec<Entry<'_>> {
     let apps = listed(st);
     if apps.is_empty() {
         return vec![];
     }
-    let apps: Vec<(&App, Option<Place>)> = apps.into_iter().map(|a| (a, st.cfg.folders.of(&a.id, a.folder))).collect();
-    let inside = |f: &Place| apps.iter().filter(|a| a.1.as_ref() == Some(f)).map(|a| a.0).collect::<Vec<_>>();
-    let folders = places(st).into_iter().map(|f| (inside(&f), f)).filter(|(v, f)| !v.is_empty() || matches!(f, Place::Own(_)));
-    folders.map(|(v, f)| Entry::Folder(f, v)).chain(apps.iter().filter(|a| a.1.is_none()).map(|a| Entry::App(a.0))).collect()
+    let apps: Vec<(&App, Option<&str>)> = apps.into_iter().map(|a| (a, st.cfg.folders.of(&a.id, a.folder))).collect();
+    let inside = |key: &str| apps.iter().filter(|a| a.1 == Some(key)).map(|a| a.0).collect();
+    let folders = st.cfg.folders.order.iter().map(|k| Entry::Folder(k, inside(k)));
+    folders.chain(apps.iter().filter(|a| a.1.is_none()).map(|a| Entry::App(a.0))).collect()
 }
-/// How tall the content of a folder is, with the space below it.
-fn inside(f: &Place, apps: usize) -> f32 {
-    apps.div_ceil(COLS) as f32 * TILE + if matches!(f, Place::Own(_)) { NAME } else { 0.0 } + 10.0
+/// How tall the card of a folder is. An empty one has a line that says what to do with it.
+fn inside(apps: usize) -> f32 {
+    NAME + apps.div_ceil(COLS).max(1) as f32 * TILE
 }
-/// How tall the list of all apps is, with its title.
-fn all_height(st: &State) -> f32 {
+/// How tall the list of all apps is, with its title, and the folder that is open in it.
+fn all_height(st: &State) -> (f32, Option<Fold>) {
     let v = entries(st);
     if v.is_empty() {
-        return 0.0;
+        return (0.0, None);
     }
-    let open = v.iter().find_map(|e| match e {
-        Entry::Folder(f, apps) if st.folder.as_ref() == Some(f) => Some(inside(f, apps.len())),
+    let open = v.iter().enumerate().find_map(|(i, e)| match e {
+        Entry::Folder(k, apps) if st.folder.as_deref() == Some(*k) => {
+            let card = inside(apps.len());
+            Some(Fold { key: k.to_string(), y: 34.0 + (i / COLS + 1) as f32 * TILE, card, h: card + GAP, round: 16.0, row: TILE })
+        }
         _ => None,
     });
-    34.0 + v.len().div_ceil(COLS) as f32 * TILE + open.unwrap_or(0.0)
+    (34.0 + v.len().div_ceil(COLS) as f32 * TILE + open.as_ref().map_or(0.0, |f| f.h), open)
 }
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
@@ -104,8 +98,10 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0 + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 } + all_height(st);
-    ui.out.body = Some((a, list));
+    let before = 30.0 + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 };
+    let (all, open) = all_height(st);
+    ui.out.body = Some((a, before + all));
+    ui.out.fold = open.map(|f| Fold { y: before + f.y, ..f });
 
     let me = foot.cut_left(260.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
@@ -142,25 +138,99 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
 
-/// A folder shows the first of its apps, small, and opens below its row.
-fn folder(ui: &mut Ui, r: Rect, f: &Place, apps: &[&App]) {
-    let (c, open) = (ui.c, ui.st.folder.as_ref() == Some(f));
+/// What is dragged would go here.
+fn goal(ui: &Ui, r: Rect, radius: f32) {
+    ui.p.fill(r, radius, ui.c.accent.alpha(0.16));
+    ui.p.stroke(r, radius, 1.5, ui.c.accent);
+}
+fn is_goal(st: &State, g: &Goal) -> bool {
+    st.moving.as_ref().is_some_and(|m| m.1.as_ref() == Some(g))
+}
+/// It hangs on the pointer, so only its place is left.
+fn is_away(st: &State, t: &Tile) -> bool {
+    st.moving.as_ref().is_some_and(|m| m.0 == *t)
+}
+
+/// An app in the list, which can be dragged. Outside the folders another one can be put on it.
+fn loose(ui: &mut Ui, r: Rect, id: &str, outside: bool) {
     let q = r.inset(4.0, 3.0);
-    if open {
-        ui.p.fill(q, 16.0, c.card);
-    }
-    let s = ui.spot(q, folder_name(f), 16.0, Act::Folder(f.clone()));
-    s.role = Role::Toggle(open);
-    if let Place::Own(name) = f {
-        s.alt = Act::Open(What::Menu(Menu::Folder(name.clone())));
-    }
     let pic = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
-    ui.p.fill(pic, 11.0, c.track);
+    if is_away(ui.st, &Tile::App(id.into())) {
+        ui.p.fill(pic, 11.0, ui.c.well);
+        return;
+    }
+    let with = Goal::With(id.into());
+    if outside {
+        if is_goal(ui.st, &with) {
+            goal(ui, pic.inset(-6.0, -6.0), 14.0);
+        }
+        ui.out.goals.push((pic.inset(-4.0, -4.0), with));
+    }
+    tile(ui, r, id);
+    if let Some(s) = ui.out.spots.last_mut() {
+        s.drag = Some(id.into());
+    }
+}
+
+/// The first of the apps in a folder, small.
+fn cover(ui: &Ui, pic: Rect, apps: &[&App]) {
+    ui.p.fill(pic, 11.0, ui.c.track);
     for (i, a) in apps.iter().take(4).enumerate() {
         let key = ui.st.cfg.bar.icons.get(&a.id).unwrap_or(&a.id).clone();
         ui.picture(&IconRef::App(key), rect(pic.x + 5.0 + (i % 2) as f32 * 16.0, pic.y + 5.0 + (i / 2) as f32 * 16.0, 14.0, 14.0));
     }
-    ui.center(folder_name(f), rect(q.x + 1.0, q.bottom() - 28.0, q.w - 2.0, 20.0), 12.0, 400, c.text);
+}
+/// A folder opens below its row.
+fn folder(ui: &mut Ui, r: Rect, key: &str, apps: &[&App]) {
+    let (st, c, open) = (ui.st, ui.c, ui.st.folder.as_deref() == Some(key));
+    let (q, name) = (r.inset(4.0, 3.0), st.cfg.folders.name(key));
+    let pic = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
+    ui.out.goals.push((r, Goal::Into(key.into())));
+    if is_away(st, &Tile::Folder(key.into())) {
+        ui.p.fill(pic, 11.0, c.well);
+        return;
+    }
+    if open {
+        ui.p.fill(q, 16.0, c.card);
+    }
+    match &st.moving {
+        Some((Tile::Folder(from), Some(Goal::Into(to)))) if to == key => {
+            // It goes to the side it does not come from.
+            let at = |k: &str| st.cfg.folders.order.iter().position(|o| o == k);
+            let x = if at(from) < at(key) { r.right() - 1.5 } else { r.x - 1.5 };
+            ui.p.fill(rect(x, q.y + 8.0, 3.0, q.h - 16.0), 1.5, c.accent);
+        }
+        Some((Tile::App(_), Some(Goal::Into(to)))) if to == key => goal(ui, q, 16.0),
+        _ => {}
+    }
+    let s = ui.spot(q, name, 16.0, Act::Folder(key.into()));
+    s.role = Role::Toggle(open);
+    s.alt = Act::Open(What::Menu(Menu::Folder(key.into())));
+    s.drag = Some(key.into());
+    cover(ui, pic, apps);
+    ui.center(name, rect(q.x + 1.0, q.bottom() - 28.0, q.w - 2.0, 20.0), 12.0, 400, c.text);
+}
+/// How large what hangs on the pointer is.
+pub const HELD: (f32, f32) = (56.0, 56.0);
+/// What hangs on the pointer while it is dragged.
+pub fn held(ui: &mut Ui, t: &Tile) {
+    let pic = ui.p.area().inset(4.0, 4.0);
+    match t {
+        Tile::App(id) => {
+            let key = ui.st.cfg.bar.icons.get(id).unwrap_or(id).clone();
+            ui.picture(&IconRef::App(key), pic);
+        }
+        Tile::Folder(key) => {
+            let v = entries(ui.st);
+            let apps = v.iter().find_map(|e| match e {
+                Entry::Folder(k, apps) if k == key => Some(&apps[..]),
+                _ => None,
+            });
+            // The glass is not behind it here.
+            ui.p.fill(pic.center(40.0, 40.0), 11.0, if ui.c.dark { smooth_core::color::rgb(0x3a3a42) } else { smooth_core::color::rgb(0xf0f0f4) });
+            cover(ui, pic.center(40.0, 40.0), apps.unwrap_or_default());
+        }
+    }
 }
 
 pub fn body(ui: &mut Ui) {
@@ -192,36 +262,43 @@ pub fn body(ui: &mut Ui) {
     // The list takes a moment after the start.
     let all = entries(st);
     if !all.is_empty() {
-        ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
+        ui.out.goals.push((a, Goal::Out));
+        ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, if is_goal(st, &Goal::Out) { c.accent } else { c.dim });
     }
     for row in all.chunks(COLS) {
         let mut open = None;
         for (e, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
             match e {
-                Entry::App(app) => tile(ui, r, &app.id),
-                Entry::Folder(f, apps) => {
-                    folder(ui, r, f, apps);
-                    if st.folder.as_ref() == Some(f) {
-                        open = Some((f, apps));
+                Entry::App(app) => loose(ui, r, &app.id, true),
+                Entry::Folder(key, apps) => {
+                    folder(ui, r, key, apps);
+                    if st.folder.as_deref() == Some(*key) {
+                        open = Some((*key, apps));
                     }
                 }
             }
         }
-        if let Some((f, apps)) = open {
-            let mut card = a.cut_top(inside(f, apps.len()));
-            card.cut_bottom(10.0);
+        if let Some((key, apps)) = open {
+            let mut card = a.cut_top(inside(apps.len()));
+            a.cut_top(GAP);
             ui.card(card);
-            if let Place::Own(name) = f {
-                let mut top = card.cut_top(NAME).inset(9.0, 8.0);
-                ui.field(top.cut_left(260.0), Field::Folder, tr("Name of the folder"), None, 13.0);
-                if st.field == Some(Field::Folder) {
-                    ui.out.start = Some(card);
-                }
-                ui.icon_button(top.cut_right(36.0).center(34.0, 34.0), g::DELETE, tr("Delete folder"), Act::DeleteFolder(name.clone())).tip = Some(tr("Delete folder").into());
+            let into = Goal::Into(key.into());
+            if is_goal(st, &into) && matches!(st.moving, Some((Tile::App(_), _))) {
+                goal(ui, card, 16.0);
+            }
+            ui.out.goals.push((card, into));
+            if st.field == Some(Field::Folder) {
+                ui.out.start = Some(rect(card.x, card.y - TILE, card.w, card.h + TILE));
+            }
+            let mut top = card.cut_top(NAME).inset(9.0, 8.0);
+            ui.field(top.cut_left(260.0), Field::Folder, tr("Name of the folder"), None, 13.0);
+            ui.icon_button(top.cut_right(36.0).center(34.0, 34.0), g::DELETE, tr("Delete folder"), Act::DeleteFolder(key.into())).tip = Some(tr("Delete folder").into());
+            if apps.is_empty() {
+                ui.center(tr("Drag apps here"), rect(card.x, card.y, card.w, TILE - 14.0), 13.0, 400, c.faint);
             }
             for row in apps.chunks(COLS) {
                 for (app, r) in row.iter().zip(card.cut_top(TILE).columns(COLS, 0.0)) {
-                    tile(ui, r, &app.id);
+                    loose(ui, r, &app.id, false);
                 }
             }
         }

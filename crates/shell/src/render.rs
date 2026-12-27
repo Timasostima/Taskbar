@@ -10,7 +10,7 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::folders::{Folder, Place};
+use smooth_core::folders::{Folder, Goal, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
@@ -100,16 +100,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" | "start-folder" => {
-            st.folder = (name == "start-folder").then_some(Place::Built(Folder::System));
+            st.folder = (name == "start-folder").then(|| Folder::System.key().into());
+            st.drafts.insert(Field::Folder, TextBox::new(st.cfg.folders.name(Folder::System.key())));
             What::Start
         }
-        "start-own" => {
-            let name = st.cfg.folders.add(tr("New folder"));
-            for id in ["Notes", "Tablet"] {
-                st.cfg.folders.put(id, st.app(id).and_then(|a| a.folder), Some(&Place::Own(name.clone())));
+        "start-own" | "start-drag" | "start-pair" | "start-empty" => {
+            let key = st.cfg.folders.add(tr("New folder"));
+            for id in ["Notes", "Tablet"].into_iter().filter(|_| name != "start-empty") {
+                st.cfg.folders.put(id, st.app(id).and_then(|a| a.folder), Some(&key));
             }
-            st.drafts.insert(Field::Folder, TextBox::new(&name));
-            st.folder = Some(Place::Own(name));
+            st.drafts.insert(Field::Folder, TextBox::new(&key));
+            let app = Tile::App("MSEdge".into());
+            st.moving = match name {
+                "start-drag" => Some((app, Some(Goal::Into(key.clone())))),
+                "start-pair" => Some((Tile::App("Notes".into()), Some(Goal::With("MSEdge".into())))),
+                _ => None,
+            };
+            st.folder = Some(key);
             st.taskbar_pins.clear();
             st.recent.clear();
             What::Start

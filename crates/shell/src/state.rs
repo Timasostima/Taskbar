@@ -6,7 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
-use smooth_core::folders::Place;
+use smooth_core::folders::{Goal, Tile};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -212,10 +212,10 @@ pub enum Act {
     Day(Date),
     Month,
     /// Open or close a folder in the list of all apps.
-    Folder(Place),
+    Folder(String),
     /// Make one and put this app in it.
     NewFolder(String),
-    /// Write another name for one the user made.
+    /// Write another name for one.
     RenameFolder(String),
     DeleteFolder(String),
     EventDelete(usize),
@@ -442,7 +442,9 @@ pub struct State {
     pub day: Date,
     pub month: bool,
     /// The open one in the list of all apps.
-    pub folder: Option<Place>,
+    pub folder: Option<String>,
+    /// What hangs on the pointer there, and where it would go now.
+    pub moving: Option<(Tile, Option<Goal>)>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -529,6 +531,7 @@ impl State {
             day: Date::of(now),
             month: false,
             folder: None,
+            moving: None,
             drafts: Default::default(),
             field: None,
             results: vec![],
