@@ -31,11 +31,13 @@ impl Folder {
     }
 }
 
-/// What can be dragged in the list of all apps, by its id or key.
+/// What can be dragged in Start, by its id or key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tile {
     App(String),
     Folder(String),
+    /// An app where it is pinned.
+    Pin(String),
 }
 /// Where it can be let go.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +47,8 @@ pub enum Goal {
     Into(String),
     /// On another app: the two get a folder of their own.
     With(String),
+    /// Among the pinned apps, before the one with that number.
+    Pin(usize),
 }
 
 /// In no folder, although there is one it would belong in.
@@ -165,7 +169,8 @@ impl Folders {
             (Tile::App(_), Goal::Into(k)) => now != Some(k),
             (Tile::App(id), Goal::With(other)) => id != other,
             (Tile::Folder(key), Goal::Into(k)) => key != k,
-            (Tile::Folder(_), _) => false,
+            (Tile::App(_) | Tile::Pin(_), Goal::Pin(_)) => true,
+            (Tile::Folder(_) | Tile::Pin(_), _) => false,
         }
     }
     /// Take over what an older version wrote, and correct what was written by hand.
@@ -175,6 +180,15 @@ impl Folders {
         self.order.retain(|o| (Folder::with(o).is_some() || clean(o) == *o && !o.is_empty()) && seen.insert(o.clone()));
         self.names.retain(|k, n| Folder::with(k).is_some() && clean(n) == *n && !n.is_empty());
     }
+}
+
+/// The pinned apps with `id` put before number `at`, be it new or already one of them. None if that changes nothing.
+pub fn pin_at(pins: &[String], id: &str, at: usize) -> Option<Vec<String>> {
+    let at = at.min(pins.len());
+    let before = pins[..at].iter().filter(|p| *p != id).count();
+    let mut v: Vec<String> = pins.iter().filter(|p| *p != id).cloned().collect();
+    v.insert(before, id.into());
+    (v != pins).then_some(v)
 }
 
 /// Packages that come with Windows, without their publisher. Bigger programs that merely come along, such as Xbox and
@@ -375,8 +389,19 @@ mod tests {
         assert_eq!((f.of("a", sys), f.missing()), (Some("#system"), false));
     }
     #[test]
+    fn pins_in_any_order() {
+        let pins: Vec<String> = ["a", "b", "c"].map(String::from).into();
+        let at = |id, i| pin_at(&pins, id, i).map(|v| v.concat());
+        // Something new, also past the end.
+        assert_eq!([0, 1, 3, 9].map(|i| at("x", i).unwrap()), ["xabc", "axbc", "abcx", "abcx"]);
+        // One of them never appears twice, and on either side of itself it stays.
+        assert_eq!([0, 1, 2, 3].map(|i| at("a", i)), [None, None, Some("bac".into()), Some("bca".into())]);
+        assert_eq!([0, 1, 2, 3].map(|i| at("c", i)), [Some("cab".into()), Some("acb".into()), None, None]);
+        assert_eq!(pin_at(&[], "x", 0), Some(vec!["x".into()]));
+    }
+    #[test]
     fn where_a_tile_can_go() {
-        let (app, dir) = (Tile::App("a".into()), Tile::Folder("X".into()));
+        let (app, dir, pin) = (Tile::App("a".into()), Tile::Folder("X".into()), Tile::Pin("a".into()));
         let (into, with) = (|k: &str| Goal::Into(k.into()), |k: &str| Goal::With(k.into()));
         for (tile, now, to, yes) in [
             (&app, None, Goal::Out, false),
@@ -389,6 +414,12 @@ mod tests {
             (&dir, None, into("Y"), true),
             (&dir, None, with("a"), false),
             (&dir, None, Goal::Out, false),
+            (&app, Some("X"), Goal::Pin(0), true),
+            (&dir, None, Goal::Pin(0), false),
+            (&pin, None, Goal::Pin(0), true),
+            (&pin, None, into("X"), false),
+            (&pin, None, with("b"), false),
+            (&pin, Some("X"), Goal::Out, false),
         ] {
             assert_eq!(Folders::welcomes(tile, now, &to), yes, "{tile:?} {now:?} {to:?}");
         }

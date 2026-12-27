@@ -18,6 +18,8 @@ const LINE: f32 = 34.0;
 const NAME: f32 = 50.0;
 /// Below the card of a folder.
 const GAP: f32 = 10.0;
+/// What a pinned app says when it is dragged, to be told from the same app in the list.
+pub const PINNED: &str = "#pin";
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -153,8 +155,7 @@ fn is_away(st: &State, t: &Tile) -> bool {
 
 /// An app in the list, which can be dragged. Outside the folders another one can be put on it.
 fn loose(ui: &mut Ui, r: Rect, id: &str, outside: bool) {
-    let q = r.inset(4.0, 3.0);
-    let pic = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
+    let pic = picture_in(r);
     if is_away(ui.st, &Tile::App(id.into())) {
         ui.p.fill(pic, 11.0, ui.c.well);
         return;
@@ -169,6 +170,47 @@ fn loose(ui: &mut Ui, r: Rect, id: &str, outside: bool) {
     tile(ui, r, id);
     if let Some(s) = ui.out.spots.last_mut() {
         s.drag = Some(id.into());
+    }
+}
+
+/// Where in a tile its picture is.
+fn picture_in(r: Rect) -> Rect {
+    let q = r.inset(4.0, 3.0);
+    rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0)
+}
+/// The pinned apps, which can be put in another order, and others between them.
+fn pins(ui: &mut Ui, mut a: Rect) {
+    let (st, c, v) = (ui.st, ui.c, pinned(ui.st));
+    let to = match st.moving {
+        Some((_, Some(Goal::Pin(i)))) => Some(i.min(v.len())),
+        _ => None,
+    };
+    // Anywhere but on one of them means behind the last.
+    ui.out.goals.push((a, Goal::Pin(v.len())));
+    ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, if to.is_some() { c.accent } else { c.dim });
+    if v.is_empty() {
+        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
+    }
+    for (n, row) in v.chunks(COLS).enumerate() {
+        for (i, (id, r)) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)).enumerate() {
+            let at = n * COLS + i;
+            let mut right = r;
+            let left = right.cut_left(r.w / 2.0);
+            ui.out.goals.extend([(left, Goal::Pin(at)), (right, Goal::Pin(at + 1))]);
+            if is_away(st, &Tile::Pin(id.clone())) {
+                ui.p.fill(picture_in(r), 11.0, c.well);
+            } else {
+                tile(ui, r, id);
+                if let Some(s) = ui.out.spots.last_mut() {
+                    s.drag = Some(PINNED.into());
+                }
+            }
+            // Between two rows it shows at the end of one and at the beginning of the other.
+            let sides = [(to == Some(at), r.x), (to == Some(at + 1) && i + 1 == row.len(), r.right())];
+            for (_, x) in sides.into_iter().filter(|s| s.0) {
+                ui.p.fill(rect((x - 1.5).max(0.0), r.y + 11.0, 3.0, r.h - 22.0), 1.5, c.accent);
+            }
+        }
     }
 }
 
@@ -216,7 +258,7 @@ pub const HELD: (f32, f32) = (56.0, 56.0);
 pub fn held(ui: &mut Ui, t: &Tile) {
     let pic = ui.p.area().inset(4.0, 4.0);
     match t {
-        Tile::App(id) => {
+        Tile::App(id) | Tile::Pin(id) => {
             let key = ui.st.cfg.bar.icons.get(id).unwrap_or(id).clone();
             ui.picture(&IconRef::App(key), pic);
         }
@@ -236,16 +278,7 @@ pub fn held(ui: &mut Ui, t: &Tile) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-    let pins = pinned(st);
-    if pins.is_empty() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
-    }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
-        }
-    }
+    pins(ui, a.cut_top(30.0 + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE));
     if recent(st) > 0 {
         ui.text(tr("Recent"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
         for row in st.recent[..recent(st)].chunks(2) {

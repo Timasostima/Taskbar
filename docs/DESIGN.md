@@ -92,7 +92,7 @@ again while it opens: what is below moves on a spring, and the card is clipped t
 so the distances of several that open and close at once simply add up, and a click in the middle goes on from the place and speed of that moment.
 
 What is dragged there hangs on the pointer in a window of its own. The view records where it can be let go (`Out::goals`), and `core/folders.rs`
-decides what is welcome where. Folders are known by a key: the usual three keep theirs (`#system`) whatever they are called, so they go on
+decides what is welcome where. An app dragged to the pinned ones is pinned there and stays in its folder. Folders are known by a key: the usual three keep theirs (`#system`) whatever they are called, so they go on
 filling by themselves. The key of any other is its name.
 
 Direct2D draws into composition surfaces. The device is WARP, Windows' software rasteriser: the pictures are small and

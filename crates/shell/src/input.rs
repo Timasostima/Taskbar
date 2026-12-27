@@ -11,7 +11,7 @@ use crate::win::{self, Button, Ev};
 use smooth_compose::Bitmap;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
-use smooth_core::folders::{Folders, Goal, Tile};
+use smooth_core::folders::{pin_at, Folders, Goal, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
@@ -622,12 +622,13 @@ impl App {
         }
     }
 
-    // Arranging the list of all apps.
+    // Arranging the apps in Start.
 
     fn pick_up(&mut self, n: usize, h: isize, slot: Slot, place: Place) {
-        let tile = match self.screens[n].spot(slot, place).map(|(s, _)| s.act.clone()) {
-            Some(Act::Launch(id)) => Tile::App(id),
-            Some(Act::Folder(key)) => Tile::Folder(key),
+        let tile = match self.screens[n].spot(slot, place).map(|(s, _)| (s.act.clone(), s.drag.as_deref() == Some(start::PINNED))) {
+            Some((Act::Launch(id), true)) => Tile::Pin(id),
+            Some((Act::Launch(id), false)) => Tile::App(id),
+            Some((Act::Folder(key), _)) => Tile::Folder(key),
             _ => return,
         };
         self.squeeze(n, slot, false);
@@ -658,9 +659,13 @@ impl App {
         let page = self.screens[n].surface(slot).filter(|s| s.what == What::Start).and_then(|s| Some((s, s.local(x, y)?)));
         let now = match tile {
             Tile::App(id) => self.st.cfg.folders.of(id, self.st.app(id).and_then(|a| a.folder)),
-            Tile::Folder(_) => None,
+            Tile::Folder(_) | Tile::Pin(_) => None,
         };
-        let goal = page.and_then(|(s, (x, y))| s.page.goal(x, y)).filter(|g| Folders::welcomes(tile, now, g)).cloned();
+        let welcome = |g: &&Goal| match (tile, g) {
+            (Tile::App(id) | Tile::Pin(id), Goal::Pin(i)) => pin_at(&start::pinned(&self.st), id, *i).is_some(),
+            _ => Folders::welcomes(tile, now, g),
+        };
+        let goal = page.and_then(|(s, (x, y))| s.page.goal(x, y)).filter(welcome).cloned();
         let brink = page.map_or(0.0, |(s, (_, y))| s.page.brink(y));
         if goal != *was {
             self.st.moving = Some((tile.clone(), goal));
@@ -703,7 +708,12 @@ impl App {
                 self.set(|c| c.folders.put(&id, usual, Some(&key)));
             }
             (Tile::Folder(key), Goal::Into(to)) => self.set(|c| c.folders.shift(&key, &to)),
-            (Tile::Folder(_), _) => {}
+            (Tile::App(id) | Tile::Pin(id), Goal::Pin(i)) => {
+                if let Some(v) = pin_at(&start::pinned(&self.st), &id, i) {
+                    self.set(|c| c.bar.start_pins = Some(v));
+                }
+            }
+            (Tile::Folder(_) | Tile::Pin(_), _) => {}
         }
     }
 

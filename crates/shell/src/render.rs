@@ -99,7 +99,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" | "start-folder" => {
+        "start" | "start-folder" | "start-pin" => {
+            st.moving = (name == "start-pin").then(|| (Tile::App("MSEdge".into()), Some(Goal::Pin(2))));
             st.folder = (name == "start-folder").then(|| Folder::System.key().into());
             st.drafts.insert(Field::Folder, TextBox::new(st.cfg.folders.name(Folder::System.key())));
             What::Start
