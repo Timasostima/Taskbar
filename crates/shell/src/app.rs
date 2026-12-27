@@ -169,6 +169,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// What Wallpaper Engine had to say at the last look; `None` when it is not running.
     engine: Option<std::time::SystemTime>,
+    /// The set of cursors that is shown, and its colour.
+    cursor: (String, Option<Color>),
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -298,6 +300,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             engine: None,
+            cursor: Default::default(),
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
@@ -351,6 +354,7 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        a.cursor(false);
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -772,6 +776,10 @@ impl App {
                 if what == 0x14 {
                     self.wallpaper();
                 }
+                // SPI_SETCURSORS, and the size of the cursor, which has no name
+                if matches!(what, 0x57 | 0x2029) {
+                    self.cursor(true);
+                }
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
@@ -783,6 +791,7 @@ impl App {
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                self.cursor(true);
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -1230,7 +1239,26 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        self.cursor(false);
         self.dirty = topic::ALL;
+    }
+    /// `again`: Windows may have read its own cursors in the meantime.
+    fn cursor(&mut self, again: bool) {
+        // Without the guard nobody would clean up.
+        if self.run.trial || self.run.hands_off {
+            return;
+        }
+        let name = &self.st.cfg.look.cursor;
+        let now = (name.clone(), (name == smooth_core::cursor::ACCENT).then_some(self.st.pal.accent));
+        if now == self.cursor && !(again && !name.is_empty()) {
+            return;
+        }
+        if name.is_empty() {
+            os::cursor::restore();
+        } else {
+            os::cursor::set(name, now.1);
+        }
+        self.cursor = now;
     }
     pub fn wallpaper(&mut self) {
         self.engine = os::wallpaper::engine();
@@ -1759,7 +1787,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1819,6 +1847,11 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        match what {
+            What::Menu(Menu::Font) => self.st.fonts = self.gfx.shared.families(),
+            What::Menu(Menu::Cursor) => self.st.cursors = os::cursor::schemes(),
+            _ => {}
+        }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
@@ -2246,6 +2279,7 @@ impl App {
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
+            os::cursor::restore();
         }
     }
 

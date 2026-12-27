@@ -92,6 +92,32 @@ impl Shared {
             self.widths.borrow_mut().clear();
         }
     }
+    /// The installed typefaces one can read, by name. Those made of symbols are left out.
+    pub fn families(&self) -> Vec<String> {
+        let mut out = vec![];
+        unsafe {
+            let mut c = None;
+            let _ = self.dwrite.GetSystemFontCollection(&mut c, false);
+            let Some(c): Option<IDWriteFontCollection> = c else { return out };
+            for i in 0..c.GetFontFamilyCount() {
+                let name = || -> Result<Option<String>> {
+                    let f = c.GetFontFamily(i)?;
+                    let font = f.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
+                    if font.IsSymbolFont().as_bool() || !font.HasCharacter('a' as u32)?.as_bool() {
+                        return Ok(None);
+                    }
+                    let names = f.GetFamilyNames()?;
+                    let mut b = vec![0u16; names.GetStringLength(0)? as usize + 1];
+                    names.GetString(0, &mut b)?;
+                    b.pop();
+                    Ok(Some(String::from_utf16_lossy(&b)))
+                };
+                out.extend(name().ok().flatten());
+            }
+        }
+        out.sort_by_key(|n| n.to_lowercase());
+        out
+    }
     pub fn has_family(&self, name: &str) -> bool {
         unsafe {
             let mut c = None;
@@ -363,6 +389,10 @@ impl<'a> Painter<'a> {
     }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
+        self.text_in(None, s, a, t);
+    }
+    /// The same in another typeface than the rest.
+    pub fn text_in(&self, family: Option<&str>, s: &str, a: Rect, t: TextStyle) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {
             let (w, h) = self.gfx.shared.measure(s, t.size, t.weight, t.wrap.then_some(a.w));
             if a.w > 0.0 && if t.wrap { h > a.h + 0.5 } else { w > a.w + 0.5 } {
@@ -378,7 +408,11 @@ impl<'a> Painter<'a> {
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
-            let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            let all = DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 };
+            let _ = l.SetTypography(&sh.tabular, all);
+            if let Some(f) = family {
+                let _ = l.SetFontFamilyName(&HSTRING::from(f), all);
+            }
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }

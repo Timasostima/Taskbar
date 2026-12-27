@@ -71,6 +71,10 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The installed typefaces.
+    Font,
+    /// The installed sets of cursors.
+    Cursor,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -115,7 +119,6 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
-    Font,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -360,6 +363,9 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    /// Read when somebody wants to choose one.
+    pub fonts: Vec<String>,
+    pub cursors: Vec<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -455,6 +461,8 @@ impl State {
             accent,
             now,
             user: String::new(),
+            fonts: vec![],
+            cursors: vec![],
             apps: vec![],
             wins: vec![],
             owner: Default::default(),

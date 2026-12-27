@@ -211,6 +211,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-font" => What::Menu(Menu::Font),
+        "menu-cursor" => What::Menu(Menu::Cursor),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
@@ -523,6 +525,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
     st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.fonts =
+        ["Arial", "Bahnschrift", "Calibri", "Cambria", "Consolas", "Georgia", "Impact", "Segoe Print", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"].map(String::from).to_vec();
+    st.cursors = ["Magnified", "Windows Aero", "Windows Black", "Windows Inverted"].map(String::from).to_vec();
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

@@ -5,6 +5,7 @@ pub mod calc;
 pub mod clutter;
 pub mod codes;
 pub mod config;
+pub mod cursor;
 pub mod date;
 pub mod edit;
 pub mod engine;

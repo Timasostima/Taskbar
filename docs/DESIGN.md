@@ -175,6 +175,12 @@ The bar reserves its strip as an ordinary app bar, so maximised windows end abov
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
+## Cursor
+
+*Settings → Appearance → Cursor* changes the cursors of the running session only (`platform/cursor.rs`). What was chosen in Windows stays in the
+registry, so putting it back means having Windows read it again. `cursor.txt` says that this is due, and the same three look at it: the way out,
+the guard, the next start. The accent colour goes into the white set that comes with Windows, in memory; no file is written.
+
 ## Hiding
 
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle
@@ -276,6 +282,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
+| `cursor.txt` | there only while the cursor is not the one of Windows |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |

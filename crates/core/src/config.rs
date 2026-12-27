@@ -175,6 +175,9 @@ pub struct Look {
     pub corners: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
+    /// Empty: the one chosen in Windows. Otherwise `accent`, or the name of an installed set.
+    pub cursor: String,
+    /// Empty: the one of the system.
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
@@ -330,6 +333,7 @@ impl Default for Look {
             tint: 0.62,
             corners: 1.0,
             accent: String::new(),
+            cursor: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,

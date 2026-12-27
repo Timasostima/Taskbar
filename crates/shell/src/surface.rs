@@ -379,6 +379,7 @@ impl Page {
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
+                let first = self.body.is_none();
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
@@ -397,7 +398,11 @@ impl Page {
                     b.mark(k, None)?;
                     self.body = Some(b);
                 }
-                self.body.as_mut().unwrap().paint(cx, w, true)?;
+                let b = self.body.as_mut().unwrap();
+                b.paint(cx, w, true)?;
+                if let Some(r) = b.out.start.filter(|_| first) {
+                    b.resume(cx, w, r.cy() - area.h / 2.0)?;
+                }
             }
             None => {
                 if let Some(b) = self.body.take() {

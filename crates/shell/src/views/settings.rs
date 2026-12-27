@@ -181,6 +181,9 @@ impl List<'_, '_, '_> {
     }
 }
 
+/// Wide enough for most names of typefaces and cursors.
+const CHOICE: f32 = 150.0;
+
 macro_rules! picks {
     ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
@@ -250,7 +253,10 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.corners - 0.2) / 0.8, None, tr("Corners"), Slide::Corners);
             }
             accent(l);
-            l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            let named = |s: &str| if s.is_empty() { tr("Like Windows").to_string() } else { s.to_string() };
+            let cursor = if cfg.look.cursor == smooth_core::cursor::ACCENT { tr("Accent colour").into() } else { named(&cfg.look.cursor) };
+            l.select(tr("Cursor"), tr("Only while Smooth is running"), &cursor, CHOICE, Menu::Cursor);
+            l.select(tr("Typeface"), "", &named(&cfg.look.font), CHOICE, Menu::Font);
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
