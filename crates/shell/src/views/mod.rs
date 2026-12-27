@@ -50,6 +50,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Day => tr("Calendar").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -85,7 +86,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Home => MEDIA | NOTES | ICONS | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Day => TIMER | AGENDA | CLOCK | LISTS | EDIT | VIEW,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -103,7 +105,7 @@ pub fn topics(w: &What) -> u32 {
 }
 
 /// What a surface is, in two parts: the panel around the list, and the list in it. The month
-/// in Home is in neither: opening it only makes the panel taller, painted in place.
+/// in Day is in neither: opening it only makes the panel taller, painted in place.
 pub struct Key {
     shell: String,
     content: String,
@@ -158,7 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
-        What::Home => home::size(st, ctx),
+        What::Home | What::Day => home::size(st, ctx, w),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -184,22 +186,26 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
+/// Corner radius of a panel, before the settings have their say.
+pub const ROUND: f32 = 28.0;
+
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
-    match w {
+pub fn radius(st: &State, w: &What, h: f32) -> f32 {
+    let r = match w {
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
-        _ => 28.0,
-    }
+        _ => ROUND,
+    };
+    r * st.cfg.look.corners
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
-        What::Home => home::draw(ui),
+        What::Home | What::Day => home::draw(ui, w),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -225,7 +231,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
-        What::Home => home::body(ui),
+        What::Home | What::Day => home::body(ui, w),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
@@ -244,11 +250,11 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
-        st.tab = Tab::Todo;
-        let todo = key(&st, &What::Home);
-        assert_eq!(change(&home, &todo), Change::Content);
+        st.tab = Tab::Notes;
+        assert_eq!(change(&home, &key(&st, &What::Home)), Change::Content);
+        let week = key(&st, &What::Day);
         st.month = true;
-        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
+        assert_eq!(change(&week, &key(&st, &What::Day)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;

@@ -1,4 +1,4 @@
-//! The pill's main panel: music, timer, things kept, the day.
+//! The pill's main panel with music, things kept and notifications, and the clock's with the timer, what is to do and the day.
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
@@ -12,13 +12,14 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 
-fn tabs(st: &State) -> Vec<Tab> {
+fn tabs(st: &State, w: &What) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    let day = *w == What::Day;
+    [(h.stash && !day, Tab::Stash), (h.todo && day, Tab::Todo), (h.notifications && !day, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
-fn tab(st: &State) -> Option<Tab> {
-    let t = tabs(st);
+fn tab(st: &State, w: &What) -> Option<Tab> {
+    let t = tabs(st, w);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
 fn weeks(st: &State) -> usize {
@@ -38,27 +39,29 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let h = &st.cfg.home;
+    let day = *w == What::Day;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
+    if !day && h.media && st.track.is_some() {
         y += 116.0 + 10.0;
     }
-    if h.timer {
+    if day && h.timer {
         y += 52.0 + 10.0;
     }
-    if tab(st).is_some() {
+    if tab(st, w).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
-    if h.calendar {
+    if day && h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
     (W, y.min(ctx.h - 24.0))
 }
 
-pub fn draw(ui: &mut Ui) {
+pub fn draw(ui: &mut Ui, what: &What) {
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
+    let day = *what == What::Day;
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
@@ -78,16 +81,16 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
+    if !day && h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
     }
-    if h.timer {
+    if day && h.timer {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
-    if let Some(on) = tab(st) {
-        let items: Vec<_> = tabs(st)
+    if let Some(on) = tab(st, what) {
+        let items: Vec<_> = tabs(st, what)
             .into_iter()
             .map(|t| {
                 let (name, n) = match t {
@@ -123,7 +126,7 @@ pub fn draw(ui: &mut Ui) {
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
-    if h.calendar {
+    if day && h.calendar {
         calendar(ui, a);
     }
 }
@@ -278,9 +281,9 @@ pub fn ago(st: &State, utc: i64) -> String {
     }
 }
 
-pub fn body(ui: &mut Ui) {
+pub fn body(ui: &mut Ui, what: &What) {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = tab(st) else { return };
+    let Some(t) = tab(st, what) else { return };
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {

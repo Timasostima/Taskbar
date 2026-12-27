@@ -149,7 +149,7 @@ fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
 fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
     let on = n == ui.st.selected;
     if on {
-        ui.out.ring = Some((q, radius));
+        ui.out.ring = Some((q, ui.p.corner(q, radius)));
     }
     let label = format!("{}, {}", title(i), ago(ui.st, i.at));
     let s = ui.spot(q, &label, radius, Act::Paste(i.id));

@@ -167,6 +167,8 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    /// What Wallpaper Engine had to say at the last look; `None` when it is not running.
+    engine: Option<std::time::SystemTime>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -295,6 +297,7 @@ impl App {
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
+            engine: None,
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
@@ -555,6 +558,10 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                // It tells nobody when it starts, stops or changes the picture.
+                if os::wallpaper::engine() != self.engine {
+                    self.wallpaper();
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -1225,7 +1232,8 @@ impl App {
         }
         self.dirty = topic::ALL;
     }
-    pub fn wallpaper(&self) {
+    pub fn wallpaper(&mut self) {
+        self.engine = os::wallpaper::engine();
         let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
@@ -1642,7 +1650,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::Day => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1720,7 +1728,7 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
-            What::Home => {
+            What::Home | What::Day => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }

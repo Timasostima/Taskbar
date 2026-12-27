@@ -171,6 +171,8 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// How round the corners are: 1 as round as they get, 0.2 (nearly square).
+    pub corners: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -326,6 +328,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            corners: 1.0,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -456,6 +459,7 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.corners = if self.look.corners.is_finite() { self.look.corners.clamp(0.2, 1.0) } else { 1.0 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -554,8 +558,8 @@ mod tests {
     }
     #[test]
     fn values_are_clamped() {
-        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
-        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        let c = Config::parse("[look]\ntint = 9.0\ncorners = 0.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
+        assert_eq!((c.look.tint, c.look.corners, c.look.accent.as_str(), c.alerts.seconds), (0.95, 0.2, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

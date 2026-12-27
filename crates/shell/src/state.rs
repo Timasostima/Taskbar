@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    /// The timer, what is to do and the calendar, behind the clock.
+    Day,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -126,6 +128,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Corners,
     IconSize,
 }
 

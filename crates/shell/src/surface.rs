@@ -65,6 +65,8 @@ struct Body {
     focus: Option<Frame>,
     caret: Option<Caret>,
     thumb: SpriteVisual,
+    /// Gives it round ends.
+    ends: CompositionRoundedRectangleGeometry,
     area: Rect,
     total: f32,
     scroll: f32,
@@ -92,6 +94,8 @@ impl Body {
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
+        let ends = c.CreateRoundedRectangleGeometry()?;
+        thumb.SetClip(&c.CreateGeometricClipWithGeometry(&ends)?)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
         Ok(Body {
@@ -103,6 +107,7 @@ impl Body {
             focus: None,
             caret: None,
             thumb,
+            ends,
             area,
             total,
             scroll: 0.0,
@@ -208,7 +213,10 @@ impl Body {
     fn mark(&mut self, k: f32, spring: Option<Spring>) -> Result<()> {
         let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
         let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
-        self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
+        let size = Vector2 { X: (3.0 * k).round(), Y: h * k };
+        self.thumb.SetSize(size)?;
+        self.ends.SetSize(size)?;
+        self.ends.SetCornerRadius(Vector2 { X: size.X / 2.0, Y: size.X / 2.0 })?;
         run(&self.thumb, &mut self.marked, ((self.area.w - 4.0) * k).round(), y * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
@@ -850,7 +858,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

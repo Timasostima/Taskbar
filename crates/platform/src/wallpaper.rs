@@ -1,10 +1,15 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
 use crate::image::{self, Pixels};
-use crate::util::take;
+use crate::util::{self, take};
+use smooth_core::engine;
+use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
 
 fn desktop() -> Result<IDesktopWallpaper> {
     unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
@@ -14,8 +19,51 @@ fn desktop() -> Result<IDesktopWallpaper> {
 pub enum Picture {
     File(String),
     Colour(u8, u8, u8),
+    /// A frame of a video.
+    Frame(Pixels),
 }
 pub fn current(x: i32, y: i32) -> Picture {
+    moving(x, y).unwrap_or_else(|| still(x, y))
+}
+
+/// Where Wallpaper Engine keeps its settings, if it is running. It draws over the desktop, and Windows knows nothing of it.
+fn engine_config() -> Option<PathBuf> {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(FindWindowW(w!("WPETrayWindow"), None).ok()?, Some(&mut pid)) };
+    let exe = PathBuf::from(util::process_path(pid)?);
+    let ours = exe.file_stem()?.to_str()?.to_lowercase().starts_with("wallpaper");
+    ours.then(|| exe.with_file_name("config.json"))
+}
+/// When Wallpaper Engine last wrote down what it shows; `None` if it is not running.
+pub fn engine() -> Option<std::time::SystemTime> {
+    std::fs::metadata(engine_config()?).ok()?.modified().ok()
+}
+/// What Wallpaper Engine shows at a point of the desktop: a frame of a video, or else the preview of the project.
+fn moving(x: i32, y: i32) -> Option<Picture> {
+    let config = std::fs::read_to_string(engine_config()?).ok()?;
+    let n = util::monitors().iter().position(|m| x >= m.x && x < m.x + m.w && y >= m.y && y < m.y + m.h).unwrap_or(0);
+    let file = engine::shown(&config, &std::env::var("USERNAME").unwrap_or_default(), n)?.replace('/', "\\");
+    if engine::is_video(&file) {
+        if let Some(p) = frame(&file) {
+            return Some(Picture::Frame(p));
+        }
+    }
+    let dir = Path::new(&file).parent()?;
+    let p = dir.join(engine::preview(&std::fs::read_to_string(dir.join("project.json")).ok()?)?);
+    p.is_file().then(|| Picture::File(p.to_string_lossy().into_owned()))
+}
+/// The frame Windows shows for a video in its folder.
+fn frame(path: &str) -> Option<Pixels> {
+    unsafe {
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        let b = f.GetImage(SIZE { cx: 1024, cy: 1024 }, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY).ok()?;
+        let p = image::from_hbitmap(b);
+        let _ = DeleteObject(b.into());
+        p
+    }
+}
+
+fn still(x: i32, y: i32) -> Picture {
     let read = || -> Result<Picture> {
         unsafe {
             let d = desktop()?;
@@ -56,6 +104,7 @@ pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
     let plain = |r: u8, g: u8, b: u8| Pixels { w, h, bgra: [b, g, r, 255].repeat((w * h) as usize) };
     match p {
         Picture::Colour(r, g, b) => plain(*r, *g, *b),
+        Picture::Frame(i) => crop(i, w, h),
         Picture::File(f) => match image::load(f, w.max(h) * 2) {
             Ok(i) => crop(&i, w, h),
             Err(_) => plain(20, 22, 30),
@@ -85,7 +134,7 @@ pub fn set(path: &str) -> bool {
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
 pub fn choices(max: usize) -> Vec<String> {
     let mut dirs = vec![];
-    if let Picture::File(f) = current(0, 0) {
+    if let Picture::File(f) = still(0, 0) {
         dirs.extend(std::path::Path::new(&f).parent().filter(|p| !p.ends_with("Themes")).map(|p| p.to_path_buf()));
     }
     if let Some(h) = std::env::var_os("USERPROFILE") {
