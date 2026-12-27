@@ -20,13 +20,13 @@ pub fn pinned(st: &State) -> Vec<String> {
         None => st.pins().to_vec(),
     }
 }
-/// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
-    } else {
-        &[]
+/// The apps listed below the pins: not their installers, manuals and the like, which only search shows.
+fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
+    if !st.cfg.search.all_apps {
+        return vec![];
     }
+    let windows = std::env::var("SystemRoot").unwrap_or_default();
+    st.apps.iter().filter(|a| !smooth_core::clutter::clutter(&a.name, &a.target, &windows)).collect()
 }
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()

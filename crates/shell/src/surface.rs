@@ -3,14 +3,14 @@
 use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::glass::{fade, go, scale, single, span, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use smooth_motion::{Animated, Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -68,6 +68,9 @@ struct Body {
     area: Rect,
     total: f32,
     scroll: f32,
+    /// Where the scroller is on screen, in pixels: what the compositor runs, mirrored, so that each new step of the
+    /// wheel or the touchpad goes on at the speed the list already has instead of starting from rest.
+    offset: Animated,
     out: Out,
 }
 
@@ -89,14 +92,17 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, offset: Animated::new(0.0), out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
         let tile = tile(k);
         let last = ((self.total / tile).ceil() as i32 - 1).max(0);
-        let from = (((self.scroll - tile * 0.5) / tile).floor() as i32).clamp(0, last);
-        let to = (((self.scroll + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        // On a long, quick scroll the list is still on its way: what it passes on the way must be there too.
+        let seen = -self.offset.value(Instant::now()) / k;
+        let (top, bottom) = (self.scroll.min(seen), self.scroll.max(seen));
+        let from = (((top - tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        let to = (((bottom + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
         let kids = self.scroller.Children()?;
         self.strips.retain(|i, l| {
             let keep = (from - !again as i32..=to + !again as i32).contains(i);
@@ -195,7 +201,7 @@ impl Body {
         }
         self.scroll = to;
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        self.slide(-(to * cx.scale).round(), spring)?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -209,8 +215,26 @@ impl Body {
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
         self.scroll = at.clamp(0.0, self.limit());
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
+        self.slide(-(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
+    }
+    /// Move the scroller to `y` pixels, on a spring that starts where it is and as fast as it moves.
+    fn slide(&mut self, y: f32, spring: Option<Spring>) -> Result<()> {
+        let now = Instant::now();
+        let from = self.offset.value(now);
+        let v = self.offset.go(now, y, spring);
+        match spring {
+            Some(s) if !self.offset.settled(now) => {
+                let a = self.scroller.Compositor()?.CreateSpringScalarAnimation()?;
+                a.SetDampingRatio(s.zeta)?;
+                a.SetPeriod(span(s.period()))?;
+                a.SetInitialValue(&single(from)?)?;
+                a.SetInitialVelocity(v)?;
+                a.SetFinalValue(&single(y)?)?;
+                self.scroller.StartAnimation(h!("Offset.Y"), &a)
+            }
+            _ => glide(&self.scroller, 0.0, y, None),
+        }
     }
 }
 
@@ -337,7 +361,7 @@ impl Page {
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
                         b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        b.slide(-(b.scroll * k).round(), None)?;
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
