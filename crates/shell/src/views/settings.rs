@@ -161,6 +161,16 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// Arrows that take an island one place along the bar.
+    fn moves(&mut self, title: &str, i: Island, left: bool, right: bool) {
+        let Some(mut q) = self.row(title, "", 72.0) else { return };
+        for (can, glyph, label, by) in [(right, g::RIGHT, tr("Move right"), 1), (left, g::LEFT, tr("Move left"), -1)] {
+            let r = q.cut_right(36.0).center(32.0, 32.0);
+            if can {
+                self.ui.icon_button(r, glyph, label, Act::Set(Rc::new(move |c| shift(&mut c.bar.order, i, by)))).detail = title.into();
+            }
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -175,6 +185,15 @@ macro_rules! picks {
     ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
     };
+}
+
+/// Swap an island with its neighbour, if there is one on that side.
+fn shift(order: &mut [Island], i: Island, by: isize) {
+    if let Some(at) = order.iter().position(|o| *o == i) {
+        if let Some(to) = at.checked_add_signed(by).filter(|t| *t < order.len()) {
+            order.swap(at, to);
+        }
+    }
 }
 
 pub fn island_name(i: Island) -> &'static str {
@@ -268,6 +287,10 @@ fn rows(l: &mut List, p: Page) {
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+            l.section(tr("Order, from left to right"));
+            for (n, i) in cfg.bar.order.iter().enumerate() {
+                l.moves(island_name(*i), *i, n > 0, n + 1 < cfg.bar.order.len());
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
@@ -526,4 +549,22 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn islands_move_one_place_and_stop_at_the_ends() {
+        let mut v = [Island::Disk, Island::Pill, Island::Apps];
+        shift(&mut v, Island::Pill, 1);
+        assert_eq!(v, [Island::Disk, Island::Apps, Island::Pill]);
+        shift(&mut v, Island::Pill, 1);
+        shift(&mut v, Island::Disk, -1);
+        shift(&mut v, Island::Cpu, 1);
+        assert_eq!(v, [Island::Disk, Island::Apps, Island::Pill]);
+        shift(&mut v, Island::Apps, -1);
+        assert_eq!(v, [Island::Apps, Island::Disk, Island::Pill]);
+    }
 }

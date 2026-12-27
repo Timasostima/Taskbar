@@ -2,6 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
+use smooth_core::folders::{self, Folder};
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,8 @@ pub struct App {
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
+    /// Where the list of all apps puts it, if not next to the others.
+    pub folder: Option<Folder>,
 }
 
 fn prop(i: &IShellItem2, k: &PROPERTYKEY) -> String {
@@ -64,6 +67,7 @@ pub fn installed() -> Vec<App> {
             let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
             let list: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
             let mut out = vec![];
+            let windows = std::env::var("SystemRoot").unwrap_or_default();
             loop {
                 let mut one = [None];
                 let mut n = 0;
@@ -76,11 +80,16 @@ pub fn installed() -> Vec<App> {
                 let i = i.cast::<IShellItem2>().ok();
                 let get = |k| i.as_ref().map(|i| prop(i, k)).unwrap_or_default();
                 let mut a = App { id: take(id), name: take(name), target: get(&PKEY_Link_TargetParsingPath), ..Default::default() };
+                if folders::unavailable(&a.id) {
+                    continue;
+                }
+                let args = !get(&PKEY_Link_Arguments).is_empty();
+                a.folder = folders::folder(&a.id, &a.name, &a.target, args, &windows);
                 if a.id.contains('!') {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
-                out.push((a, !get(&PKEY_Link_Arguments).is_empty()));
+                out.push((a, args));
             }
             Ok(out)
         }

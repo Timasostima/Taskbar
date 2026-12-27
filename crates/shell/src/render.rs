@@ -10,6 +10,7 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
+use smooth_core::folders::Folder;
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
@@ -98,7 +99,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" => What::Start,
+        "start" | "start-folder" => {
+            st.folder = (name == "start-folder").then_some(Folder::System);
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -530,9 +534,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app("Notes", "Notes", ""),
         app("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Settings", ""),
     ];
+    for i in [0, 1, 2, 3, 4, 7] {
+        st.apps[i].folder = Some(Folder::System);
+    }
+    st.apps.push(os::apps::App { folder: Some(Folder::Drivers), ..app("Tablet", "Tablet", "") });
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
-    let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
+    let ids: Vec<String> = st.apps[..8].iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
     st.tasks = ids
         .iter()

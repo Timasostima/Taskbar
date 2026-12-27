@@ -244,6 +244,10 @@ impl App {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
+            Act::Folder(f) => {
+                self.st.folder = (self.st.folder != Some(f)).then_some(f);
+                self.dirty |= topic::VIEW;
+            }
             Act::EventDelete(i) => {
                 if i < self.st.own.len() {
                     self.st.own.remove(i);

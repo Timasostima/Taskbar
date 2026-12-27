@@ -6,6 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::folders::Folder;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -198,6 +199,8 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    /// Open or close a folder in the list of all apps.
+    Folder(Folder),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -418,6 +421,8 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// The open one in the list of all apps.
+    pub folder: Option<Folder>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -501,6 +506,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            folder: None,
             drafts: Default::default(),
             field: None,
             results: vec![],
